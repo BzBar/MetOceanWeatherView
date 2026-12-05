@@ -1,11 +1,11 @@
-"""Shared marine QPainter gauges for the desktop Tide (and Motion) tabs (SPEC 6.A §8 "PW widgets")."""
+"""Shared marine QPainter gauges for the desktop Tide and Motion tabs (SPEC 6.A §8, §10 "PW widgets")."""
 from __future__ import annotations
 
 import math
 from typing import Optional
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from met_widgets import _begin, _font, _point
@@ -252,4 +252,105 @@ class NeedleGaugeWidget(_MarineGauge):
         painter.setBrush(QColor("#FFFFFF"))
         painter.drawEllipse(center, 3, 3)
         _draw_readout(painter, self, self.text, self.color)
+        painter.end()
+
+
+class _MotionGauge(QWidget):
+    def __init__(self, title: str, limit: float, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.title, self.limit = title, limit
+        self.value: Optional[float] = None
+        self.stale = False
+
+    def set_value(self, value: Optional[float], stale: bool = False) -> None:
+        self.value, self.stale = value, stale
+        self.update()
+
+    def _clamped(self) -> float:
+        return max(-self.limit, min(self.limit, self.value))
+
+
+class ClinometerWidget(_MotionGauge):
+    """Lower-half dial: 0 points straight down, minus left, plus right; ±limit maps to ±90°."""
+
+    def __init__(self, title: str, limit: float = 20.0, color: str = "#E21836", parent: Optional[QWidget] = None):
+        super().__init__(title, limit, parent)
+        self.setMinimumSize(200, 200)
+        self.color = color
+
+    def _direction(self, value: float) -> QPointF:
+        angle = max(-1.0, min(1.0, value / self.limit)) * math.pi / 2
+        return QPointF(math.sin(angle), math.cos(angle))
+
+    def paintEvent(self, event) -> None:
+        painter = _begin(self)
+        center = QPointF(self.width() / 2, self.height() / 2)
+        radius = min(self.width(), self.height()) / 2 - 8
+        gradient = QLinearGradient(0, center.y() - radius, 0, center.y() + radius)
+        gradient.setColorAt(0.0, QColor("#FFFFFF"))
+        gradient.setColorAt(1.0, QColor("#E6E8EB"))
+        painter.setPen(QPen(QColor("#C9CCD0"), 3))
+        painter.setBrush(QBrush(gradient))
+        painter.drawEllipse(center, radius, radius)
+        painter.setPen(QColor("#0B2D71"))
+        painter.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
+        painter.drawText(QRectF(0, center.y() - 0.62 * radius - 10, self.width(), 20), Qt.AlignCenter, self.title)
+        painter.setFont(_font(8))
+        step = self.limit / 10
+        for index in range(-10, 11):
+            d = self._direction(index * step)
+            major = index % 5 == 0
+            length = 16 if major else 9
+            painter.setPen(QPen(QColor("#6B6D6F" if major else "#8C8F93"), 2 if major else 1))
+            painter.drawLine(center + d * radius, center + d * (radius - length))
+            if major:
+                p = center + d * (radius - 30)
+                painter.setPen(QColor("#0B2D71"))
+                painter.drawText(QRectF(p.x() - 15, p.y() - 8, 30, 16), Qt.AlignCenter, f"{index * step:g}")
+        if self.value is not None:
+            d = self._direction(self.value)
+            normal = QPointF(-d.y(), d.x()) * 4
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(MARINE_AMBER if self.stale else self.color))
+            painter.drawPolygon(QPolygonF([center + d * (radius - 22), center + normal, center - normal]))
+        painter.setPen(QPen(QColor("#FFFFFF"), 2))
+        painter.setBrush(QColor("#6B6D6F"))
+        painter.drawEllipse(center, 7, 7)
+        painter.end()
+
+
+class HeaveTankWidget(_MotionGauge):
+    def __init__(self, title: str = "Heave", limit: float = 2.0, parent: Optional[QWidget] = None):
+        super().__init__(title, limit, parent)
+        self.setMinimumSize(170, 200)
+
+    def paintEvent(self, event) -> None:
+        painter = _begin(self)
+        tank = QRectF(36, 8, self.width() - 48, self.height() - 16)
+
+        def y_of(value: float) -> float:
+            return tank.bottom() - (value + self.limit) / (2 * self.limit) * tank.height()
+
+        painter.setPen(QPen(QColor("#C9CCD0"), 2))
+        painter.setBrush(QColor("#EEF1F8"))
+        painter.drawRoundedRect(tank, 8, 8)
+        if self.value is not None:
+            top = y_of(self._clamped())
+            gradient = QLinearGradient(0, top, 0, tank.bottom())
+            gradient.setColorAt(0.0, QColor(MARINE_AMBER if self.stale else "#2F6BFF"))
+            gradient.setColorAt(1.0, QColor("#0B2D71"))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(gradient))
+            painter.drawRoundedRect(QRectF(tank.left(), top, tank.width(), tank.bottom() - top), 6, 6)
+        painter.setPen(QPen(QColor("#0B2D71"), 1.5, Qt.DashLine))
+        painter.drawLine(QPointF(tank.left(), y_of(0)), QPointF(tank.right(), y_of(0)))
+        painter.setFont(_font(8))
+        painter.setPen(QColor(MARINE_MUTED))
+        for value in range(-int(self.limit), int(self.limit) + 1):
+            y = y_of(value)
+            painter.drawLine(QPointF(tank.left() - 6, y), QPointF(tank.left(), y))
+            painter.drawText(QRectF(0, y - 8, tank.left() - 8, 16), Qt.AlignRight | Qt.AlignVCenter, f"{value}")
+        painter.setPen(QColor("#0B2D71"))
+        painter.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
+        painter.drawText(QRectF(tank.left(), tank.top() + 4, tank.width(), 18), Qt.AlignCenter, self.title)
         painter.end()

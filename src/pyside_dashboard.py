@@ -21,7 +21,9 @@ from current_widgets import (LEVEL_COLORS, LEVELS, CurrentProfileWidget, Current
                              depth_axis_max, history_series, speed_axis_max)
 from met_widgets import (IndicatorLight, PressureDialWidget, VerticalScaleWidget, WindCompassWidget,
                          WindSpeedDialWidget, _begin, _point)
-from pyside_widgets import MARINE_BORDER, NeedleGaugeWidget, ScaledThermometerWidget, WaterLevelGaugeWidget
+from motion_view import motion_view
+from pyside_widgets import (MARINE_BORDER, ClinometerWidget, HeaveTankWidget, NeedleGaugeWidget,
+                            ScaledThermometerWidget, WaterLevelGaugeWidget)
 from wave_tide import TIDE_PARAMETER_DEFINITIONS, WAVE_PARAMETER_DEFINITIONS, derive_current_vector, display_unit
 from web_dashboard import LocalWebDashboard
 
@@ -129,18 +131,6 @@ class StatusBar(QWidget):
             self._set(3, MUTED, "Updated: --")
         else:
             self._set(3, NAVY, f"Updated: {updated.astimezone():%H:%M:%S}")
-
-
-class _StubPage(QWidget):
-    """shortcut: placeholder body, replaced by the real page in T16-T19."""
-
-    def __init__(self, name: str):
-        super().__init__()
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(name), alignment=Qt.AlignCenter)
-
-    def update_snapshot(self, snapshot) -> None:
-        pass
 
 
 class AnemometerPanel(QWidget):
@@ -842,10 +832,277 @@ class CurrentPage(QWidget):
         self._footer.setText(f"Current Profile at {when:%H:%M:%S %d-%b-%Y}{'' if record.record_time else ' UTC'}")
 
 
-class MotionPage(_StubPage):
+PITCH_COLOR, ROLL_COLOR, HEAVE_COLOR = "#E21836", "#3B3D40", "#1F4FD8"
+LED_OFF, LED_YES, LED_NO = "#BFC2C6", "#76B82A", "#E21836"
+
+
+class MotionTrendWidget(QWidget):
+    """Shared-Y line chart over the last 60 s of per-second motion history."""
+
+    def __init__(self, unit: str, series, axis_label: str, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setMinimumHeight(150)
+        self.unit, self.series, self.axis_label = unit, list(series), axis_label
+        self.points: dict = {key: [] for key, _, _ in self.series}
+
+    def set_history(self, history) -> None:
+        self.points = {key: [(datetime.fromisoformat(p["time"]).timestamp(), p[key])
+                             for p in history if p.get(key) is not None]
+                       for key, _, _ in self.series}
+        self.update()
+
+    def series_points(self, key: str) -> list:
+        """Points split into runs; a gap over 1 s starts a new run (gaps stay gaps)."""
+        runs: list = []
+        for point in self.points[key]:
+            if runs and point[0] - runs[-1][-1][0] <= 1:
+                runs[-1].append(point)
+            else:
+                runs.append([point])
+        return runs
+
+    def paintEvent(self, event) -> None:
+        painter = _begin(self)
+        w, h = self.width(), self.height()
+        plot = QRectF(52, 28, w - 52 - 12, h - 28 - 26)
+        painter.setFont(QFont("Segoe UI", 8))
+        painter.setPen(QColor(NAVY))
+        painter.drawText(QRectF(4, 4, 80, 18), Qt.AlignLeft | Qt.AlignVCenter, f"({self.unit})")
+        x = w - 12
+        for _, label, color in reversed(self.series):
+            width = painter.fontMetrics().horizontalAdvance(label)
+            x -= width
+            painter.setPen(QColor(NAVY))
+            painter.drawText(QRectF(x, 4, width, 18), Qt.AlignLeft | Qt.AlignVCenter, label)
+            painter.setPen(QPen(QColor(color), 2.5))
+            painter.drawLine(QPointF(x - 22, 13), QPointF(x - 6, 13))
+            x -= 34
+        painter.setPen(QPen(QColor("#DBDCDD"), 1))
+        painter.setBrush(QColor("#F7F8FA"))
+        painter.drawRoundedRect(plot, 4, 4)
+        painter.setPen(QColor(MUTED))
+        painter.drawText(QRectF(plot.left(), plot.bottom() + 4, plot.width(), 18), Qt.AlignCenter, self.axis_label)
+        everything = [p for points in self.points.values() for p in points]
+        if not everything:
+            painter.drawText(plot, Qt.AlignCenter, "N/A")
+            painter.end()
+            return
+        low, high = min(v for _, v in everything), max(v for _, v in everything)
+        pad = (high - low) * 0.1 if high > low else 0.5
+        low, high = low - pad, high + pad
+        t0 = min(t for t, _ in everything)
+        t1 = max(max(t for t, _ in everything), t0 + 60)
+        for index in range(5):
+            level = low + index / 4 * (high - low)
+            y = plot.bottom() - index / 4 * plot.height()
+            painter.setPen(QPen(QColor("#E3E5E8"), 1))
+            painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
+            painter.setPen(QColor(NAVY))
+            painter.drawText(QRectF(0, y - 8, plot.left() - 6, 16), Qt.AlignRight | Qt.AlignVCenter, f"{level:.2f}")
+
+        def screen(point) -> QPointF:
+            return QPointF(plot.left() + (point[0] - t0) / (t1 - t0) * plot.width(),
+                           plot.bottom() - (point[1] - low) / (high - low) * plot.height())
+
+        painter.setClipRect(plot)
+        for key, _, color in self.series:
+            painter.setPen(QPen(QColor(color), 1.8))
+            for run in self.series_points(key):
+                if len(run) == 1:
+                    painter.drawPoint(screen(run[0]))
+                else:
+                    painter.drawPolyline(QPolygonF([screen(p) for p in run]))
+        painter.end()
+
+
+def _card(title: str, *content) -> QFrame:
+    card = QFrame()
+    card.setObjectName("motionCard")
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(12, 8, 12, 10)
+    caption = QLabel(title)
+    caption.setObjectName("motionCaption")
+    layout.addWidget(caption)
+    for item in content:
+        if isinstance(item, QWidget):
+            layout.addWidget(item, 1)
+        else:
+            layout.addLayout(item, 1)
+    return card
+
+
+def _stats_table() -> QTableWidget:
+    table = QTableWidget(3, 3)
+    table.setHorizontalHeaderLabels(["AVG", "MIN", "MAX"])
+    table.setVerticalHeaderLabels(["Heave (m)", "Pitch (°)", "Roll (°)"])
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+    table.verticalHeader().setSectionResizeMode(QHeaderView.Stretch)
+    table.setMinimumHeight(110)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    return table
+
+
+def _num(value, decimals: int, suffix: str = "") -> str:
+    return "N/A" if value is None else f"{value:.{decimals}f}{suffix}"
+
+
+def _set_cell(table: QTableWidget, row: int, column: int, text: str) -> None:
+    item = QTableWidgetItem(text)
+    item.setTextAlignment(Qt.AlignCenter)
+    table.setItem(row, column, item)
+
+
+class MotionPage(QWidget):
+    """TSS1 motion: pitch/roll/heave trends, clinometers, heave tank, statistics and CAP437 (SPEC 6.A §10)."""
+
+    STYLE = """
+#motionCard { background: #FFFFFF; border: 1px solid #DBDCDD; border-radius: 10px; }
+#motionCaption { font-size: 11px; font-weight: 600; color: #6B6D6F; }
+#motionReadoutName { font-size: 16px; font-weight: 600; color: #0B2D71; }
+#motionReadout { font-size: 30px; font-weight: 700; color: #0B2D71; }
+#motionMeta { color: #6B6D6F; }
+#motionError { color: #B3261E; font-weight: 600; }
+QTableWidget { background: #FFFFFF; gridline-color: #E3E5E8; border: none; }
+QHeaderView::section { background: #F3F4F6; color: #0B2D71; font-weight: 600; border: none; padding: 4px; }
+"""
+
     def __init__(self, freshness_seconds: float = 60.0):
-        super().__init__("Motion")
+        super().__init__()
         self._freshness_seconds = freshness_seconds
+        self.setStyleSheet(self.STYLE)
+        self.values: dict = {}
+        root = QVBoxLayout(self)
+        root.setSpacing(10)
+
+        header = QHBoxLayout()
+        self._status = QLabel("Motion source: not_started")
+        self._status.setObjectName("panelTitle")
+        header.addWidget(self._status)
+        header.addStretch()
+        for key, caption in (("age", "Data age:"), ("updated", "Last update:")):
+            meta = QLabel(caption)
+            meta.setObjectName("motionMeta")
+            self.values[key] = QLabel("N/A")
+            header.addWidget(meta)
+            header.addWidget(self.values[key])
+        root.addLayout(header)
+        self._error = QLabel()
+        self._error.setObjectName("motionError")
+        self._error.hide()
+        root.addWidget(self._error)
+
+        self.leds = {"settled": IndicatorLight("Sensor Settled: N/A"), "logging": IndicatorLight("Logging Enabled: N/A")}
+        for led in self.leds.values():
+            led.setMinimumWidth(200)
+        self.trends = [
+            MotionTrendWidget("°", [("pitch", "Pitch", PITCH_COLOR), ("roll", "Roll", ROLL_COLOR)],
+                              "Previous Sixty Seconds"),
+            MotionTrendWidget("m", [("heave", "Heave", HEAVE_COLOR)], "Previous Sixty Seconds")]
+        self.window_table, self.minute_table = _stats_table(), _stats_table()
+        self.clinometers = {"pitch": ClinometerWidget("Pitch Clinometer", color=PITCH_COLOR),
+                            "roll": ClinometerWidget("Roll Clinometer", color=ROLL_COLOR)}
+        self.heave_tank = HeaveTankWidget("Heave")
+
+        left = QVBoxLayout()
+        left.addWidget(_card("PITCH AND ROLL", self.trends[0]), 3)
+        heave_card = _card("HEAVE", self.trends[1])
+        heave_card.layout().insertWidget(1, self.leds["settled"])
+        left.addWidget(heave_card, 3)
+        tables = QHBoxLayout()
+        tables.addWidget(_card("CURRENT WINDOW", self.window_table))
+        tables.addWidget(_card("LAST MINUTE SUMMARY", self.minute_table))
+        left.addLayout(tables, 2)
+
+        incline = QGridLayout()
+        for column, key in enumerate(("pitch", "roll")):
+            name = QLabel(key.title())
+            name.setObjectName("motionReadoutName")
+            self.values[key] = QLabel("N/A")
+            self.values[key].setObjectName("motionReadout")
+            for row, widget in enumerate((name, self.values[key])):
+                widget.setAlignment(Qt.AlignCenter)
+                incline.addWidget(widget, row, column)
+            incline.addWidget(self.clinometers[key], 2, column)
+        heave = QHBoxLayout()
+        heave.addWidget(self.heave_tank, 1)
+        readout = QVBoxLayout()
+        readout.addStretch()
+        name = QLabel("Heave (at sensor)")
+        name.setObjectName("motionReadoutName")
+        self.values["heave"] = QLabel("N/A")
+        self.values["heave"].setObjectName("motionReadout")
+        for widget in (name, self.values["heave"], self.leds["logging"]):
+            readout.addWidget(widget)
+        readout.addStretch()
+        heave.addLayout(readout, 1)
+        self.cap437_title = self.values["cap437"] = QLabel("CAP 437: N/A")
+        self.cap437_title.setObjectName("motionReadoutName")
+        self.cap437_table = QTableWidget(1, 5)
+        self.cap437_table.setHorizontalHeaderLabels(["ROLL PORT", "ROLL STBD", "PITCH UP", "PITCH DOWN", "HEAVE"])
+        self.cap437_table.verticalHeader().setVisible(False)
+        self.cap437_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.cap437_table.setFixedHeight(70)
+        right = QVBoxLayout()
+        right.addWidget(_card("INCLINATION", incline), 4)
+        right.addWidget(_card("HEAVE AT SENSOR", heave), 3)
+        right.addWidget(_card("CAP437", self.cap437_title, self.cap437_table), 1)
+
+        body = QHBoxLayout()
+        body.setSpacing(10)
+        body.addLayout(left, 5)
+        body.addLayout(right, 4)
+        root.addLayout(body, 1)
+        self._show(None)
+
+    def update_snapshot(self, snapshot) -> None:
+        self._show(motion_view(snapshot.motion, self._freshness_seconds))
+
+    def _show(self, view) -> None:
+        view = view or {}
+        latest = view.get("latest")
+        stale = bool(view and view["stale"])
+        fmt = f"{view['source_format']} " if view.get("source_format") else ""
+        status = view.get("status") or "not_started"
+        self._status.setText(f"{fmt}Motion source: {status}{' (STALE)' if stale and latest else ''}")
+        self._error.setText(view.get("error") or "")
+        self._error.setVisible(bool(view.get("error")))
+        latest = latest or {}
+        for key, unit in (("pitch", "°"), ("roll", "°"), ("heave", "m")):
+            self.values[key].setText(_num(latest.get(key), 2, f" {unit}"))
+        for key, clinometer in self.clinometers.items():
+            clinometer.set_value(latest.get(key), stale)
+        self.heave_tank.set_value(latest.get("heave"), stale)
+        settled = latest.get("sensor_settled")
+        self.leds["settled"].set_state(*self._led("Sensor Settled", settled if latest else None))
+        self.leds["logging"].set_state(*self._led("Logging Enabled", view.get("logging_enabled")))
+
+        cap = view.get("cap437") or {}
+        self.cap437_title.setText(cap.get("text") or "CAP 437: N/A")
+        for column, key in enumerate(("roll_min", "roll_max", "pitch_max", "pitch_min")):
+            _set_cell(self.cap437_table, 0, column, _num(cap.get(key), 1, "°"))
+        _set_cell(self.cap437_table, 0, 4, _num(cap.get("max_heave"), 2, " m"))
+
+        age = view.get("age_seconds")
+        self.values["age"].setText("N/A" if age is None else f"{int(age)} s")
+        self.values["updated"].setText(view.get("last_update_time") or "N/A")
+        for trend in self.trends:
+            trend.set_history(view.get("history", []))
+        statistics = view.get("statistics") or {}
+        self._fill(self.window_table, statistics.get("window"))
+        self._fill(self.minute_table, statistics.get("last_minute"))
+
+    @staticmethod
+    def _led(name: str, state) -> tuple:
+        if state is None:
+            return LED_OFF, f"{name}: N/A"
+        return (LED_YES, f"{name}: Yes") if state else (LED_NO, f"{name}: No")
+
+    @staticmethod
+    def _fill(table: QTableWidget, summary) -> None:
+        summary = summary or {}
+        for row, (field, decimals) in enumerate((("heave", 2), ("pitch", 1), ("roll", 1))):
+            for column, stat in enumerate(("avg", "min", "max")):
+                _set_cell(table, row, column, _num(summary.get(f"{field}_{stat}"), decimals))
 
 
 class PlaceholderSensorPage(QWidget):
