@@ -6,7 +6,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from current_snapshot import CURRENT_HISTORY_SIZE, CurrentSample, CurrentSnapshot, rose_history_values
+from current_adcp import history_values
+from current_snapshot import CURRENT_HISTORY_SIZE, CurrentSample, CurrentSnapshot
 from weather_snapshot import WeatherSnapshot
 
 WAVE_TIDE_HISTORY_SIZE = 360
@@ -139,7 +140,7 @@ class SharedInputModel:
     def publish_current(self, record, display, received_at: datetime) -> None:
         if received_at.tzinfo is None or received_at.utcoffset() is None:
             raise ValueError("received_at must be timezone-aware")
-        values = rose_history_values(display)
+        values = history_values(display)
         with self._lock:
             history = self._current.history
             if values is not None:
