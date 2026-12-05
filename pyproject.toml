@@ -1,0 +1,13 @@
+[project]
+name = "metrtgen2"
+version = "0.1.0"
+description = "MetRTGen2 reconstruction (Python/PySide6 replacement for LabVIEW MetOceanRT)"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "pyserial>=3.5,<4",
+    "PySide6>=6.8,<7",
+]
+
+[project.optional-dependencies]
+# RTDataLogger4.dll hosting (Windows only; undeclared in the original, see SPEC 2.6)
+windows = ["pythonnet>=3"]
