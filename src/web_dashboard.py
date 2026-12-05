@@ -15,7 +15,7 @@ from wave_tide import (CURRENT_PARAMETER_DEFINITIONS, TIDE_PARAMETER_DEFINITIONS
 
 DEFAULT_FRESHNESS_SECONDS = 60.0
 
-# Single-file page (SPEC 6.B §2, §5, §6); raw string, never .format()ed. T13/T14 fill the stubs.
+# Single-file page (SPEC 6.B §2, §5, §6); raw string, never .format()ed.
 WEB_DASHBOARD_HTML = r"""<!doctype html>
 <html lang="en">
 <head>
@@ -102,6 +102,7 @@ td{padding:8px;text-align:center;border-bottom:1px solid var(--line);font-varian
 .mo-col{display:grid;gap:12px;align-content:start}
 .mo-stats,.mo-dials{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .mo-col svg{display:block;width:100%;margin:auto}
+#motion-tank svg{max-width:220px}
 #motion th{background:#F3F4F6;color:var(--text)}
 .mo-read{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
 .mo-name{font-size:16px;font-weight:600}
@@ -482,8 +483,152 @@ function renderWave(state){
   text('tide-cond',conductivityDial(cond,tideFresh,0,60));
   text('tide-cond-value',Number.isFinite(cond)?`${cond.toFixed(3)} mS/cm`:'--');
 }
-function renderCurrent(state){}
-function renderMotion(state){}
+const CUR_COLORS={surface:'#E020E0',middle:'#F28C00',deepest:'#8A8AC8'};
+const CUR_COLS={deepest:[1,2],middle:[3,4],surface:[5,6]};
+function txt(x,y,s,color,anchor,size=10){return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="central" font-size="${size}" fill="${color}">${s}</text>`;}
+function curCaption(depth){return `${Number.isFinite(depth)?Math.round(depth)+'m':'--'} below CD`;}
+function curTrend(level,history,depth,smax){
+  const [si,di]=CUR_COLS[level],color=CUR_COLORS[level],rows=(history||[]).filter(r=>r.length>di);
+  if(!rows.length)return '<span class="message">Waiting for samples</span>';
+  const L=46,R=394,T=8,B=146,t0=rows[0][0],t1=Math.max(rows[rows.length-1][0],t0+60);
+  const x=t=>L+(t-t0)/(t1-t0)*(R-L),y=f=>B-clamp(f,0,1)*(B-T);
+  let s=`<svg viewBox="0 0 440 190"><rect x="${L}" y="${T}" width="${R-L}" height="${B-T}" fill="#D0D0D0"/>`;
+  for(let i=0;i<5;i++){
+    const f=i/4,t=t0+(t1-t0)*f;
+    s+=line([L,y(f)],[R,y(f)],'#2E8B2E',1)+txt(L-4,y(f),(smax*f).toFixed(1),'#1F4FD8','end')+txt(R+4,y(f),Math.round(360*f),'#E21836','start');
+    s+=txt(x(t),B+12,new Date(t*1000).toISOString().slice(11,19),'#0B2D71',['start','middle','middle','middle','end'][i]);
+  }
+  s+=txt(2,182,curCaption(depth),color,'start',11)+txt(438,182,curCaption(depth),color,'end',11);
+  const sp=rows.filter(r=>Number.isFinite(r[si])),dp=rows.filter(r=>Number.isFinite(r[di]));
+  s+=`<polyline points="${sp.map(r=>p2([x(r[0]),y(r[si]/smax)])).join(' ')}" fill="none" stroke="#1F4FD8" stroke-width="1.5"/>`;
+  s+=dp.map(r=>`<rect x="${(x(r[0])-2.5).toFixed(1)}" y="${(y(r[di]/360)-2.5).toFixed(1)}" width="5" height="5" fill="#FFFFFF" stroke="#E21836"/>`).join('');
+  return s+'</svg>';
+}
+function curRose(level,value,smax){
+  const c=[110,100],r=76;
+  let s=`<svg viewBox="0 0 220 218"><circle cx="110" cy="100" r="${r}" fill="#2F8CFF" stroke="#1F4FD8" stroke-width="1.5"/><circle cx="110" cy="100" r="${r/2}" fill="none" stroke="#1038A0" stroke-width="2"/>`;
+  ['N','NE','E','SE','S','SW','W','NW'].forEach((n,i)=>{s+=line(c,pt(110,100,r,i*45),'#1038A0',1)+label(pt(110,100,r+10,i*45),n,11,'#0B2D71',true);});
+  s+=label(pt(110,100,r-10,112.5),`${smax}kts`,10,'#FFFFFF')+label(pt(110,100,r/2-10,112.5),`${smax/2}kt`,10,'#FFFFFF');
+  if(value&&Number.isFinite(value.speed)&&Number.isFinite(value.direction))
+    s+=line(c,pt(110,100,r*clamp(value.speed/smax,0,1),value.direction),'#E21836',2);
+  return s+label([110,206],curCaption(value?value.depth:null),12,CUR_COLORS[level],true)+'</svg>';
+}
+function curTable(grid){
+  if(!grid||!grid.length)return '<tr><td colspan="3">--</td></tr>';
+  const last=grid.length-1,mid=Math.floor(last/2);
+  return grid.map((row,i)=>{
+    const color=i===0?CUR_COLORS.surface:i===last?CUR_COLORS.deepest:i===mid?CUR_COLORS.middle:'';
+    return `<tr${color?` style="color:${color};font-weight:700"`:''}>${row.map(v=>`<td>${escapeHtml(v)}</td>`).join('')}</tr>`;
+  }).join('');
+}
+function curProfile(bins,dmax,smax){
+  const L=52,R=238,T=34,B=384,y=d=>T+d/dmax*(B-T),xs=v=>L+clamp(v/smax,0,1)*(R-L),xd=v=>L+clamp(v/360,0,1)*(R-L),step=dmax<=60?5:10;
+  let s=`<svg viewBox="0 0 250 420"><rect x="${L}" y="${T}" width="${R-L}" height="${B-T}" fill="#D0D0D0"/>`;
+  for(let d=0;d<=dmax;d+=step)s+=line([L,y(d)],[R,y(d)],'#2E8B2E',0.5)+txt(L-4,y(d),d,'#0B2D71','end');
+  for(let i=0;i<5;i++){const f=i/4,x=L+f*(R-L);s+=txt(x,T-8,(smax*f).toFixed(1),'#1F4FD8','middle')+txt(x,B+10,Math.round(360*f),'#E21836','middle');}
+  s+=txt(145,10,'Current Speed (kts)','#1F4FD8','middle',11)+txt(145,412,'Current Direction To (°)','#E21836','middle',11);
+  s+=`<text x="12" y="${(T+B)/2}" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#0B2D71" transform="rotate(-90 12 ${(T+B)/2})">Depth Below Chart Datum (m)</text>`;
+  const ok=(bins||[]).filter(b=>Number.isFinite(b.depth));
+  if(ok.length){
+    s+=`<polyline points="${ok.filter(b=>Number.isFinite(b.speed_kts)).map(b=>p2([xs(b.speed_kts),y(b.depth)])).join(' ')}" fill="none" stroke="#1F4FD8" stroke-width="1.5"/>`;
+    s+=`<polyline points="${ok.filter(b=>Number.isFinite(b.dir_deg)).map(b=>p2([xd(b.dir_deg),y(b.depth)])).join(' ')}" fill="none" stroke="#E21836" stroke-width="1.5"/>`;
+  }
+  return s+'</svg>';
+}
+function renderCurrent(state){
+  const cur=state.current,latest=cur?cur.latest:null;
+  text('current-status',cur?escapeHtml(`${latest?latest.data_format+' · ':''}Current source: ${cur.status}`):'Current source: N/A');
+  text('current-age',cur&&cur.age_seconds!==null?`${Math.floor(cur.age_seconds)} s`:'N/A');
+  text('current-updated',(cur&&cur.last_update_time)||'N/A');
+  text('current-temp',latest&&Number.isFinite(latest.temperature)?`${latest.temperature.toFixed(2)} °C`:'N/A');
+  text('current-error',cur&&cur.error?`Last frame problem: ${escapeHtml(cur.error)}`:'');
+  const bins=latest?latest.bins:[],history=cur?cur.history:[],rose=latest?latest.rose:{};
+  const peak=Math.max(0,...finite(bins.map(b=>b.speed_kts).concat(history.flatMap(r=>[r[1],r[3],r[5]]))));
+  const smax=peak<=2?2:Math.ceil(peak),dmax=Math.max(10,Math.ceil(Math.max(0,...finite(bins.map(b=>b.depth)))/10)*10);
+  const levels=['surface','middle','deepest'];
+  text('current-trends',levels.map(l=>curTrend(l,history,rose[l]?rose[l].depth:null,smax)).join(''));
+  text('current-roses',levels.map(l=>curRose(l,rose[l],smax)).join(''));
+  text('current-rows',curTable(latest?latest.grid:[]));
+  text('current-profile',curProfile(bins,dmax,smax));
+  text('current-footer',latest?`Current Profile at ${escapeHtml(latest.record_time||(latest.received_at.slice(11,19)+' UTC'))}`:'Current Profile: no record');
+}
+function motionNum(v,d,unit=''){return Number.isFinite(v)?v.toFixed(d)+unit:'N/A';}
+function motionLed(id,value){mark(id,value===true?'led on':value===false?'led off':'led');}
+function motionTrend(unit,history,series,digits){
+  const L=50,R=408,T=28,B=160,pts=(history||[]).map(p=>[Date.parse(p.time)/1000,p]).filter(p=>Number.isFinite(p[0]));
+  let s=`<svg viewBox="0 0 420 190"><rect x="${L}" y="${T}" width="${R-L}" height="${B-T}" rx="6" fill="#F7F8FA" stroke="#DBDCDD"/>`;
+  s+=`<text x="2" y="16" font-size="11" fill="#6B6D6F">${unit}</text>`;
+  s+=`<text x="${R}" y="16" text-anchor="end" font-size="11" font-weight="bold">${series.map(([,n,c])=>`<tspan fill="${c}">${n}</tspan>`).join(' ')}</text>`;
+  s+=txt((L+R)/2,180,'Previous Sixty Seconds','#6B6D6F','middle',11);
+  const vals=finite(pts.flatMap(([,p])=>series.map(([k])=>p[k])));
+  if(!vals.length)return s+txt((L+R)/2,(T+B)/2,'N/A','#6B6D6F','middle',14)+'</svg>';
+  let lo=Math.min(...vals),hi=Math.max(...vals);
+  if(hi===lo){lo-=0.5;hi+=0.5;}else{const pad=(hi-lo)*0.1;lo-=pad;hi+=pad;}
+  const t0=pts[0][0],t1=Math.max(pts[pts.length-1][0],t0+60),x=t=>L+(t-t0)/(t1-t0)*(R-L),y=v=>B-(v-lo)/(hi-lo)*(B-T);
+  for(let i=0;i<5;i++){const v=lo+(hi-lo)*i/4;s+=line([L,y(v)],[R,y(v)],'#E3E5E8',1)+txt(L-4,y(v),v.toFixed(digits),'#6B6D6F','end');}
+  series.forEach(([k,,c])=>{
+    const segs=[];let prev=null;
+    pts.filter(([,p])=>Number.isFinite(p[k])).forEach(([t,p])=>{if(prev===null||t-prev>1)segs.push([]);segs[segs.length-1].push([x(t),y(p[k])]);prev=t;});
+    segs.forEach(g=>{s+=g.length===1?`<circle cx="${g[0][0].toFixed(1)}" cy="${g[0][1].toFixed(1)}" r="1.5" fill="${c}"/>`
+      :`<polyline points="${g.map(p2).join(' ')}" fill="none" stroke="${c}" stroke-width="1.8"/>`;});
+  });
+  return s+'</svg>';
+}
+function motionDial(title,value,stale,color){
+  const c=100,r=90,at=(v,len)=>{const a=clamp(v/20,-1,1)*Math.PI/2;return [c+len*Math.sin(a),c+len*Math.cos(a)];};
+  const id='md'+title.split(' ')[0];
+  let s=`<svg viewBox="0 0 200 200"><defs><radialGradient id="${id}"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E6E8EB"/></radialGradient></defs>`;
+  s+=`<circle cx="${c}" cy="${c}" r="${r}" fill="url(#${id})" stroke="#C9CCD0" stroke-width="3"/>`+label([c,c-45],title,12,'#0B2D71',true);
+  for(let i=-10;i<=10;i++){
+    const major=i%5===0;
+    s+=line(at(i*2,r-4),at(i*2,major?r-16:r-10),'#0B2D71',major?2:1);
+    if(major)s+=label(at(i*2,r-28),i*2,11,'#0B2D71');
+  }
+  if(Number.isFinite(value)){
+    const a=clamp(value/20,-1,1)*Math.PI/2,tip=at(value,r-22),w=[4*Math.cos(a),-4*Math.sin(a)],tail=at(value,-10);
+    s+=`<polygon points="${[tip,[c+w[0],c+w[1]],tail,[c-w[0],c-w[1]]].map(p2).join(' ')}" fill="${stale?'#FAAB18':color}"/>`;
+  }
+  return s+`<circle cx="${c}" cy="${c}" r="7" fill="#6B6D6F" stroke="#FFFFFF" stroke-width="2"/></svg>`;
+}
+function motionTank(value,stale){
+  const X=70,W=50,T=20,B=190,y=v=>T+(2-clamp(v,-2,2))/4*(B-T);
+  let s=`<svg viewBox="0 0 170 220"><defs><linearGradient id="mtank" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${stale?'#FAAB18':'#2F6BFF'}"/><stop offset="1" stop-color="#0B2D71"/></linearGradient></defs>`;
+  s+=`<rect x="${X}" y="${T}" width="${W}" height="${B-T}" rx="4" fill="#FFFFFF" stroke="#C9CCD0" stroke-width="2"/>`;
+  if(Number.isFinite(value))s+=`<rect x="${X}" y="${y(value).toFixed(1)}" width="${W}" height="${(B-y(value)).toFixed(1)}" rx="4" fill="url(#mtank)"/>`;
+  for(let v=-2;v<=2;v++)s+=line([X-8,y(v)],[X,y(v)],'#0B2D71',1)+txt(X-12,y(v),v,'#0B2D71','end',11);
+  s+=`<line x1="${X}" y1="${y(0)}" x2="${X+W}" y2="${y(0)}" stroke="#0B2D71" stroke-dasharray="4 3"/>`;
+  return s+label([85,208],'Heave',12,'#0B2D71',true)+'</svg>';
+}
+function renderMotion(state){
+  const m=state.motion,latest=m?m.latest:null,stale=!!(m&&m.stale);
+  text('motion-status',m?escapeHtml(`${m.source_format?m.source_format+' ':''}Motion source: ${m.status}${m.stale&&latest?' (STALE)':''}`):'Motion source: N/A');
+  text('motion-age',m&&m.age_seconds!==null?`${Math.floor(m.age_seconds)} s`:'N/A');
+  text('motion-updated',(m&&m.last_update_time)||'N/A');
+  text('motion-error',m&&m.error?escapeHtml(m.error):'');
+  const v=k=>latest?latest[k]:null;
+  text('motion-pitch',motionNum(v('pitch'),2,' °'));
+  text('motion-roll',motionNum(v('roll'),2,' °'));
+  text('motion-heave',motionNum(v('heave'),2,' m'));
+  const settled=latest?!!latest.sensor_settled:null,logging=m&&m.logging_enabled!=null?!!m.logging_enabled:null;
+  text('motion-settled',settled===null?'N/A':settled?'Yes':'No');
+  motionLed('motion-settled-led',settled);
+  text('motion-logging',logging===null?'N/A':logging?'Yes':'No');
+  motionLed('motion-logging-led',logging);
+  const history=m?m.history:[];
+  text('motion-trend-incl',motionTrend('(°)',history,[['pitch','Pitch','#E21836'],['roll','Roll','#3B3D40']],2));
+  text('motion-trend-heave',motionTrend('(m)',history,[['heave','Heave','#1F4FD8']],2));
+  text('motion-dial-pitch',motionDial('Pitch Clinometer',v('pitch'),stale,'#E21836'));
+  text('motion-dial-roll',motionDial('Roll Clinometer',v('roll'),stale,'#3B3D40'));
+  text('motion-tank',motionTank(v('heave'),stale));
+  const stats=m?m.statistics:{},rows=sum=>[['Heave (m)','heave',2],['Pitch (°)','pitch',1],['Roll (°)','roll',1]]
+    .map(([l,k,d])=>`<tr><td>${l}</td>${['avg','min','max'].map(f=>`<td>${motionNum(sum?sum[`${k}_${f}`]:null,d)}</td>`).join('')}</tr>`).join('');
+  text('motion-window-rows',rows(stats.window));
+  text('motion-last-rows',rows(stats.last_minute));
+  const cap=m?m.cap437:null;
+  text('motion-cap437',cap?escapeHtml(cap.text):'CAP 437: N/A');
+  text('motion-cap437-rows',`<tr>${[['roll_min',1,'°'],['roll_max',1,'°'],['pitch_max',1,'°'],['pitch_min',1,'°'],['max_heave',2,' m']]
+    .map(([k,d,u])=>`<td>${motionNum(cap?cap[k]:null,d,u)}</td>`).join('')}</tr>`);
+}
 async function refresh(){
   try{
     const response=await fetch('/api/state',{cache:'no-store'});

@@ -9,10 +9,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.request import urlopen
 
+from adcp_fixtures import GOLDEN_FRAME
+from current_adcp import awac_layout, build_display, derive_setup, parse_awac
+from motion import parse_tss1_line
+from motion_fixtures import GOLDEN_40, REAL_EXAMPLES, T0, golden_times
 from shared_model import SharedInputModel
 from wave_tide import MidasDWRParser
 from weather_snapshot import WeatherSnapshot
-from web_dashboard import WEB_DASHBOARD_HTML, LocalWebDashboard
+from web_dashboard import WEB_DASHBOARD_HTML, LocalWebDashboard, snapshot_payload
 
 SVF = Path(__file__).resolve().parents[1] / "data" / "MidasDWR_261102102133_SVF.txt"
 
@@ -354,6 +358,258 @@ console.log(JSON.stringify([els['wave-rose'].innerHTML,els['wave-rose-note'].inn
         self.assertIn('<div class="rose-bar hs" style="width:50%">Hs 1.500</div>', rose)
         self.assertIn('<div class="rose-bar hmax" style="width:100%">Hmax 3.000</div>', rose)
         self.assertIn("No wave direction from source", rose)
+
+
+def _current_motion_model():
+    """T05 golden AWAC profile published 3x, T07 golden motion + minute close + real examples."""
+    model = SharedInputModel()
+    setup = derive_setup(6.8, 2.0, 2.0, 30)
+    record = parse_awac(GOLDEN_FRAME, setup, awac_layout(30))
+    for i in range(3):
+        model.publish_current(record, build_display(record, setup),
+                              datetime(2026, 11, 3, 21, 3, 24, tzinfo=timezone.utc)
+                              + timedelta(seconds=10 * i))
+    for line, t in zip(GOLDEN_40, golden_times()):
+        r = parse_tss1_line(line, t)
+        model.publish_motion(r) if r else model.reject_motion()
+    model.take_motion_minute(T0 + timedelta(minutes=1))
+    for i, line in enumerate(REAL_EXAMPLES):
+        model.publish_motion(parse_tss1_line(line, T0 + timedelta(seconds=10 + i)))
+    return model
+
+
+def _render(state_js: str, extra: str = "") -> dict:
+    out = _node_run(_STUB + _script() + f"""
+const state={state_js};{extra}
+renderCurrent(state);renderMotion(state);
+console.log(JSON.stringify(Object.fromEntries(Object.entries(els).map(([k,v])=>[k,v.className===undefined?v.innerHTML:[v.innerHTML,v.className]]))));
+""")
+    return json.loads(out)
+
+
+class CurrentMotionPageTests(unittest.TestCase):
+    def test_static_strings(self):
+        cur, mo = _page("current"), _page("motion")
+        for s in ('<span id="current-status">Current source: N/A</span>',
+                  'Water Temperature: <strong id="current-temp">N/A</strong>',
+                  '<div id="current-error" class="message error"></div>',
+                  "SPEED AND DIRECTION HISTORY", "CURRENT (TOWARDS)", "CURRENT PROFILE",
+                  "DEPTH PROFILE",
+                  "<th>Water Depth</th><th>Current Speed</th><th>Current Dir (to)</th>",
+                  '<div id="current-footer" class="sub">Current Profile: no record</div>'):
+            with self.subTest(s=s):
+                self.assertIn(s, cur)
+        for s in ('<span id="motion-status">Motion source: N/A</span>',
+                  '<div id="motion-error" class="message error"></div>', "PITCH AND ROLL",
+                  'Sensor Settled: <strong id="motion-settled">N/A</strong>', "CURRENT WINDOW",
+                  "LAST MINUTE SUMMARY", "<th></th><th>AVG</th><th>MIN</th><th>MAX</th>",
+                  "INCLINATION", "HEAVE AT SENSOR", "Heave (at sensor)",
+                  'Logging Enabled: <strong id="motion-logging">N/A</strong>',
+                  '<h2 id="motion-cap437">CAP 437: N/A</h2>'):
+            with self.subTest(s=s):
+                self.assertIn(s, mo)
+        self.assertEqual(re.findall(r"<th>(.*?)</th>", mo.split('class="mo-cap"')[1]),
+                         ["ROLL PORT", "ROLL STBD", "PITCH UP", "PITCH DOWN", "HEAVE"])
+
+    def test_script_strings_and_functions(self):
+        script = _script()
+        for s in ("const CUR_COLORS={surface:'#E020E0',middle:'#F28C00',deepest:'#8A8AC8'}",
+                  "const CUR_COLS={deepest:[1,2],middle:[3,4],surface:[5,6]}",
+                  "Current Profile: no record", "Waiting for samples", "Last frame problem: ",
+                  "Current source: N/A", "Current Profile at ", "(STALE)", "Motion source: N/A",
+                  "CAP 437: N/A", "Previous Sixty Seconds", "Pitch Clinometer", "Roll Clinometer",
+                  "Current Speed (kts)", "Current Direction To (°)", "Depth Below Chart Datum (m)",
+                  'viewBox="0 0 440 190"', 'viewBox="0 0 220 218"', 'viewBox="0 0 250 420"',
+                  'viewBox="0 0 420 190"', 'viewBox="0 0 200 200"', 'viewBox="0 0 170 220"'):
+            with self.subTest(s=s):
+                self.assertIn(s, script)
+        for fn in ("curTrend(", "curRose(", "curTable(grid)", "curProfile(bins,dmax,smax)",
+                   "curCaption(depth)", "motionNum(", "motionLed(", "motionTrend(", "motionDial(",
+                   "motionTank("):
+            with self.subTest(fn=fn):
+                self.assertIn(f"function {fn}", script)
+
+    def test_state_provides_what_the_page_reads(self):
+        dashboard = LocalWebDashboard(_current_motion_model(), "127.0.0.1", 0)
+        dashboard.start()
+        try:
+            with urlopen(dashboard.address + "/api/state", timeout=5) as r:
+                state = json.loads(r.read())
+        finally:
+            dashboard.stop()
+        cur, latest = state["current"], state["current"]["latest"]
+        self.assertEqual((cur["status"], cur["error"]), ("connected", None))
+        self.assertIsInstance(cur["age_seconds"], float)
+        self.assertEqual(cur["last_update_time"], "21:03:44 UTC")
+        self.assertEqual([len(row) for row in cur["history"]], [7, 7, 7])
+        self.assertEqual((latest["data_format"], latest["record_time"], latest["temperature"]),
+                         ("AWAC", "21:03:24 03-Nov-2026", 30.2))
+        self.assertEqual(latest["received_at"][11:19], "21:03:44")
+        self.assertEqual(len(latest["bins"]), 30)
+        self.assertEqual(set(latest["bins"][0]), {"depth", "speed_kts", "dir_deg"})
+        self.assertEqual({k: v["depth"] for k, v in latest["rose"].items()},
+                         {"deepest": 66.8, "middle": 38.8, "surface": 10.8})
+        self.assertEqual((latest["grid"][0], len(latest["grid"])), (["11m", "0.4kts", "126°"], 15))
+        m = state["motion"]
+        self.assertEqual((m["status"], m["source_format"], m["stale"], m["error"]),
+                         ("connected", "TSS1", True, None))
+        self.assertEqual(m["latest"], {"heave": 0.09, "pitch": 5.81, "roll": 4.01,
+                                       "sensor_settled": True,
+                                       "received_at": "2026-01-01T00:00:15+00:00"})
+        self.assertIsNone(m["logging_enabled"])
+        self.assertEqual(set(m["cap437"]) >= {"text", "roll_min", "roll_max", "pitch_max",
+                                              "pitch_min", "max_heave"}, True)
+        for key in ("window", "last_minute"):
+            for k in ("heave", "pitch", "roll"):
+                for s in ("avg", "min", "max"):
+                    self.assertIn(f"{k}_{s}", m["statistics"][key])
+        self.assertEqual(set(m["history"][0]), {"time", "heave", "pitch", "roll"})
+        self.assertEqual(len(m["history"]), 9)
+
+    def test_render_current_full(self):
+        r = _render(json.dumps(snapshot_payload(_current_motion_model())))
+        self.assertEqual(r["current-status"], "AWAC · Current source: connected")
+        self.assertEqual(r["current-temp"], "30.20 °C")
+        self.assertEqual(r["current-error"], "")
+        self.assertEqual(r["current-updated"], "21:03:44 UTC")
+        self.assertEqual(r["current-footer"], "Current Profile at 21:03:24 03-Nov-2026")
+        trends = r["current-trends"]
+        self.assertEqual(trends.count("<svg"), 3)
+        self.assertEqual(trends.count("<polyline"), 3)
+        self.assertEqual(trends.count('<rect x='), 3 + 9)  # plot bg + 3 direction squares each
+        idx = [trends.index(f"{d}m below CD") for d in (11, 39, 67)]
+        self.assertEqual(idx, sorted(idx))  # surface, middle, deepest
+        self.assertIn("#E020E0", trends.split("<svg")[1])
+        self.assertIn(">2.0</text>", trends)  # smax 2 (peak 0.71 <= 2)
+        self.assertIn(">21:03:24</text>", trends)
+        roses = r["current-roses"]
+        self.assertEqual((roses.count("<svg"), roses.count(">2kts</text>"),
+                          roses.count(">1kt</text>")), (3, 3, 3))
+        self.assertIn("39m below CD", roses)
+        rows = r["current-rows"].split("</tr>")[:-1]
+        self.assertEqual(len(rows), 15)
+        colored = {i: c for i, row in enumerate(rows) for c in ("#E020E0", "#F28C00", "#8A8AC8")
+                   if c in row}
+        self.assertEqual(colored, {0: "#E020E0", 7: "#F28C00", 14: "#8A8AC8"})
+        self.assertIn("<td>11m</td><td>0.4kts</td><td>126°</td>", rows[0])
+        self.assertIn("<td>67m</td><td>0.7kts</td><td>001°</td>", rows[14])
+        profile = r["current-profile"]
+        self.assertEqual(profile.count("<polyline"), 2)
+        self.assertIn(">70</text>", profile)  # dmax = ceil(68.8/10)*10, ticks every 10
+        self.assertNotIn(">65</text>", profile)
+
+    def test_current_scale_rules_and_error(self):
+        state = json.dumps(snapshot_payload(_current_motion_model()))
+        r = _render(state, "state.current.latest.bins[0].speed_kts=2.3;"
+                           "state.current.error='bad <crc>';")
+        self.assertEqual(r["current-roses"].count(">3kts</text>"), 3)
+        self.assertEqual(r["current-roses"].count(">1.5kt</text>"), 3)
+        self.assertEqual(r["current-error"], "Last frame problem: bad &lt;crc&gt;")
+        r = _render(state, "state.current.latest.bins[0].speed_kts=2;state.current.history[0][5]=4.01;")
+        self.assertEqual(r["current-roses"].count(">5kts</text>"), 3)
+        r = _render(state, "state.current.latest.bins[0].speed_kts=2;")
+        self.assertEqual(r["current-roses"].count(">2kts</text>"), 3)
+        r = _render(state, "state.current.latest.bins.forEach(b=>b.depth=3);"
+                           "state.current.latest.record_time=null;")
+        self.assertIn(">5</text>", r["current-profile"])  # dmax 10, ticks every 5
+        self.assertIn(">10</text>", r["current-profile"])
+        self.assertEqual(r["current-footer"], "Current Profile at 21:03:44 UTC")
+
+    def test_render_current_empty(self):
+        r = _render(json.dumps(snapshot_payload(SharedInputModel())))
+        self.assertEqual(r["current-status"], "Current source: not_started")
+        self.assertEqual((r["current-temp"], r["current-age"], r["current-updated"]),
+                         ("N/A", "N/A", "N/A"))
+        self.assertEqual(r["current-rows"], '<tr><td colspan="3">--</td></tr>')
+        self.assertEqual(r["current-footer"], "Current Profile: no record")
+        self.assertEqual(r["current-trends"].count("Waiting for samples"), 3)
+        self.assertEqual(r["current-roses"].count("-- below CD"), 3)
+        r = _render("{current:null,motion:null}")
+        self.assertEqual(r["current-status"], "Current source: N/A")
+        self.assertEqual(r["motion-status"], "Motion source: N/A")
+
+    def test_render_motion_full(self):
+        r = _render(json.dumps(snapshot_payload(_current_motion_model())))
+        self.assertEqual(r["motion-status"], "TSS1 Motion source: connected (STALE)")
+        self.assertEqual(r["motion-updated"], "00:00:15 UTC")
+        self.assertEqual((r["motion-pitch"], r["motion-roll"], r["motion-heave"]),
+                         ("5.81 °", "4.01 °", "0.09 m"))
+        self.assertEqual(r["motion-settled"], "Yes")
+        self.assertEqual(r["motion-settled-led"], ["", "led on"])
+        self.assertEqual(r["motion-logging"], "N/A")
+        self.assertEqual(r["motion-logging-led"], ["", "led"])
+        self.assertEqual(r["motion-cap437"], "CAP 437 (Max over last 0.1 mins)")
+        self.assertEqual(re.findall(r"<td>(.*?)</td>", r["motion-cap437-rows"]),
+                         ["-25.2°", "10.0°", "36.6°", "-1.9°", "0.17 m"])
+        self.assertEqual(r["motion-last-rows"],
+                         "<tr><td>Heave (m)</td><td>0.00</td><td>0.00</td><td>0.00</td></tr>"
+                         "<tr><td>Pitch (°)</td><td>-0.4</td><td>-0.4</td><td>-0.4</td></tr>"
+                         "<tr><td>Roll (°)</td><td>1.4</td><td>1.4</td><td>1.4</td></tr>")
+        self.assertIn("<tr><td>Heave (m)</td><td>-0.05</td><td>-0.17</td><td>0.09</td></tr>",
+                      r["motion-window-rows"])
+        incl, heave = r["motion-trend-incl"], r["motion-trend-heave"]
+        self.assertEqual(incl.count("<polyline"), 4)  # 2 series x 2 segments (gap 3 s -> 10 s)
+        self.assertEqual(heave.count("<polyline"), 2)
+        for s in ("Previous Sixty Seconds", ">(°)</text>", ">Pitch</tspan>", ">Roll</tspan>"):
+            self.assertIn(s, incl)
+        self.assertIn(">(m)</text>", heave)
+        self.assertIn(">Heave</tspan>", heave)
+        self.assertIn("Pitch Clinometer", r["motion-dial-pitch"])
+        self.assertIn("Roll Clinometer", r["motion-dial-roll"])
+        self.assertIn('fill="#FAAB18"', r["motion-dial-pitch"])  # stale needle
+        r = _render(json.dumps(snapshot_payload(_current_motion_model())),
+                    "state.motion.stale=false;state.motion.error='x<y';"
+                    "state.motion.cap437={text:'CAP 437 (Max over last 1.1 mins)',roll_min:-1.23,"
+                    "roll_max:2.34,pitch_max:3.44,pitch_min:-4.56,max_heave:0.789};")
+        self.assertEqual(r["motion-status"], "TSS1 Motion source: connected")
+        self.assertEqual(r["motion-error"], "x&lt;y")
+        self.assertEqual(re.findall(r"<td>(.*?)</td>", r["motion-cap437-rows"]),
+                         ["-1.2°", "2.3°", "3.4°", "-4.6°", "0.79 m"])
+        self.assertIn('fill="#E21836"', r["motion-dial-pitch"])
+        self.assertIn('fill="#3B3D40"', r["motion-dial-roll"])
+
+    def test_render_motion_empty(self):
+        r = _render(json.dumps(snapshot_payload(SharedInputModel())))
+        self.assertEqual(r["motion-status"], "Motion source: not_started")
+        self.assertEqual((r["motion-pitch"], r["motion-roll"], r["motion-heave"],
+                          r["motion-settled"], r["motion-logging"], r["motion-age"]),
+                         ("N/A",) * 6)
+        self.assertEqual(r["motion-settled-led"], ["", "led"])
+        self.assertEqual(r["motion-cap437"], "CAP 437: N/A")
+        self.assertEqual(re.findall(r"<td>(.*?)</td>", r["motion-cap437-rows"]), ["N/A"] * 5)
+        self.assertEqual(r["motion-window-rows"].count("<td>N/A</td>"), 9)
+        self.assertIn(">N/A</text>", r["motion-trend-incl"])
+        self.assertNotIn("<polyline", r["motion-trend-heave"])
+        self.assertEqual(r["motion-error"], "")
+
+    def test_motion_geometry(self):
+        out = _node_run(_STUB + _script() + """
+const tip=s=>s.match(/<polygon points="([^ ]+)/)[1];
+console.log(JSON.stringify({zero:tip(motionDial('Pitch Clinometer',0,false,'#E21836')),
+  plus:tip(motionDial('Pitch Clinometer',20,false,'#E21836')),
+  over:tip(motionDial('Pitch Clinometer',45,false,'#E21836')),
+  minus:tip(motionDial('Pitch Clinometer',-20,false,'#E21836')),
+  dial:motionDial('Roll Clinometer',null,false,'#3B3D40'),
+  tankClamp:motionTank(5,false)===motionTank(2,false),tankStale:motionTank(1,true),
+  tank:motionTank(0,false),
+  single:motionTrend('(m)',[{time:'2026-01-01T00:00:00Z',heave:1},{time:'2026-01-01T00:00:05Z',heave:2},
+    {time:'2026-01-01T00:00:06Z',heave:3}],[['heave','Heave','#1F4FD8']],2)}));
+""")
+        r = json.loads(out)
+        self.assertEqual(r["zero"], "100.0,168.0")  # bottom-centre zero, needle r-22
+        self.assertEqual(r["plus"], "168.0,100.0")
+        self.assertEqual(r["over"], r["plus"])  # clamped at +-20
+        self.assertEqual(r["minus"], "32.0,100.0")
+        for n in (-20, -10, 0, 10, 20):
+            self.assertIn(f">{n}</text>", r["dial"])
+        self.assertNotIn("<polygon", r["dial"])
+        self.assertTrue(r["tankClamp"])
+        self.assertIn("#FAAB18", r["tankStale"])
+        self.assertNotIn("#FAAB18", r["tank"])
+        for n in (-2, -1, 0, 1, 2):
+            self.assertIn(f">{n}</text>", r["tank"])
+        self.assertIn(">Heave</text>", r["tank"])
+        self.assertEqual((r["single"].count("<circle"), r["single"].count("<polyline")), (1, 1))
 
 
 if __name__ == "__main__":
