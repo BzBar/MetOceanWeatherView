@@ -8,6 +8,7 @@ from typing import Any, Optional
 
 from current_adcp import history_values
 from current_snapshot import CURRENT_HISTORY_SIZE, CurrentSample, CurrentSnapshot
+from motion import Cap437Window, MotionDashboardHistory, MotionSnapshot, MotionStatisticsAccumulator
 from weather_snapshot import WeatherSnapshot
 
 WAVE_TIDE_HISTORY_SIZE = 360
@@ -22,22 +23,6 @@ class WaveTideSnapshot:
     wave_history: tuple = ()
     tide_history: tuple = ()
     last_update_utc: Optional[datetime] = None
-
-
-# T07: move MotionSnapshot to motion.py (dashboard_history/current_window/last_minute_summary/cap437 typed there).
-@dataclass(frozen=True)
-class MotionSnapshot:
-    status: str = "not_started"
-    error: Optional[str] = None
-    latest: Any = None
-    last_update_utc: Optional[datetime] = None
-    valid_count: int = 0
-    rejected_count: int = 0
-    unsettled_count: int = 0
-    dashboard_history: tuple = ()
-    current_window: Any = None
-    last_minute_summary: Any = None
-    cap437: Any = None
 
 
 @dataclass(frozen=True)
@@ -66,7 +51,9 @@ class SharedInputModel:
         self._wave_tide = WaveTideSnapshot()
         self._current = CurrentSnapshot()
         self._motion = MotionSnapshot()
-        # T07: create MotionStatisticsAccumulator, MotionDashboardHistory(60), Cap437Window(600) here.
+        self._motion_stats = MotionStatisticsAccumulator()
+        self._motion_history = MotionDashboardHistory()
+        self._cap437 = Cap437Window()
 
     @property
     def version(self) -> int:
@@ -157,17 +144,24 @@ class SharedInputModel:
     def publish_motion(self, record) -> None:
         with self._lock:
             m = self._motion
-            # T07: feed statistics accumulator, dashboard history and Cap437Window; set
-            # dashboard_history/current_window/cap437 from them.
+            self._motion_stats.add(record)
+            self._motion_history.add(record)
+            self._cap437.add(record)
             self._motion = replace(m, status="connected", latest=record,
                                    last_update_utc=record.received_at,
                                    valid_count=m.valid_count + 1,
-                                   unsettled_count=m.unsettled_count + (0 if record.settled else 1))
+                                   unsettled_count=m.unsettled_count + (0 if record.settled else 1),
+                                   dashboard_history=self._motion_history.points(),
+                                   current_window=self._motion_stats.peek(record.received_at),
+                                   cap437=self._cap437.snapshot())
 
     def reject_motion(self) -> None:
         with self._lock:
             self._motion = replace(self._motion, rejected_count=self._motion.rejected_count + 1)
 
     def take_motion_minute(self, time: datetime):
-        # T07: close the statistics window, store last_minute_summary, return the summary.
-        return None
+        """Close the statistics window; never called by the runtime (SPEC 4.4.4 gap)."""
+        with self._lock:
+            summary = self._motion_stats.take(time)
+            self._motion = replace(self._motion, current_window=None, last_minute_summary=summary)
+            return summary

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from current_snapshot import CURRENT_HISTORY_SIZE, CurrentSnapshot
+from motion import MotionRecord
 from shared_model import InputSnapshot, MotionSnapshot, SharedInputModel, WaveTideSnapshot
 from weather_snapshot import WeatherSnapshot
 
@@ -128,16 +129,21 @@ class CurrentTests(unittest.TestCase):
         self.assertEqual((s.status, s.error), ("error", "5050"))
 
 
+def mrec(settled):
+    return MotionRecord(heave=0.0, pitch=0.0, roll=0.0, settled=settled, received_at=T0)
+
+
 class MotionTests(unittest.TestCase):
     def test_counts(self):
         m = SharedInputModel()
-        m.publish_motion(SimpleNamespace(received_at=T0, settled=True))
-        m.publish_motion(SimpleNamespace(received_at=T0, settled=False))
+        m.publish_motion(mrec(True))
+        m.publish_motion(mrec(False))
         m.reject_motion()
         s = m.snapshot().motion
         self.assertEqual((s.valid_count, s.unsettled_count, s.rejected_count), (2, 1, 1))
         self.assertEqual((s.status, s.last_update_utc), ("connected", T0))
-        self.assertIsNone(m.take_motion_minute(T0))
+        self.assertEqual(m.take_motion_minute(T0).count, 2)
+        self.assertEqual(m.snapshot().motion.last_minute_summary.count, 2)
         m.set_motion_status("timeout", "Timeout after 5 seconds")
         self.assertEqual(m.snapshot().motion.error, "Timeout after 5 seconds")
 
@@ -153,7 +159,7 @@ class ConcurrencyTests(unittest.TestCase):
                     m.publish_raw_message(f"{k}-{i}", T0)
                     m.publish_wave_tide(wt("wave" if i % 2 else "tide", i))
                     m.publish_current("rec", display(), T0 + timedelta(seconds=i))
-                    m.publish_motion(SimpleNamespace(received_at=T0, settled=bool(i % 2)))
+                    m.publish_motion(mrec(bool(i % 2)))
             except Exception as e:  # pragma: no cover
                 errors.append(e)
 
