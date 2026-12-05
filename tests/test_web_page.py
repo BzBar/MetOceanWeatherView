@@ -3,14 +3,18 @@ import re
 import shutil
 import subprocess
 import tempfile
+import json
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.request import urlopen
 
 from shared_model import SharedInputModel
+from wave_tide import MidasDWRParser
 from weather_snapshot import WeatherSnapshot
 from web_dashboard import WEB_DASHBOARD_HTML, LocalWebDashboard
+
+SVF = Path(__file__).resolve().parents[1] / "data" / "MidasDWR_261102102133_SVF.txt"
 
 HTML = WEB_DASHBOARD_HTML
 
@@ -170,6 +174,186 @@ class MeteorologyTests(unittest.TestCase):
                 self.assertEqual(r.read().decode("utf-8"), HTML)
         finally:
             dashboard.stop()
+
+
+def _svf_model(at=datetime(2026, 11, 2, 10, 22, tzinfo=timezone.utc)):
+    """BLOCK_A/TIDE_A plus the second SVF block as history (SPEC 6.B §7, §8)."""
+    parser = MidasDWRParser()
+    model = SharedInputModel()
+    with open(SVF, newline="") as f:
+        for i, line in enumerate(f):
+            record = parser.parse_line(line, at + timedelta(minutes=i))
+            if record is not None:
+                model.publish_wave_tide(record)
+    return model
+
+
+def _node_run(source: str) -> str:
+    node = shutil.which("node")
+    if node is None:
+        raise unittest.SkipTest("node not installed")
+    result = subprocess.run([node, "-e", source], capture_output=True, text=True, timeout=30)
+    if result.returncode != 0:
+        raise AssertionError(result.stderr)
+    return result.stdout
+
+
+# Stub DOM: every element exists so render functions can run under node.
+_STUB = """
+const els={};
+const document={getElementById:id=>(els[id]=els[id]||{innerHTML:'',clientWidth:0,style:{}}),
+  querySelectorAll:()=>[]};
+let fetch=()=>new Promise(()=>{});
+const setInterval=()=>0;
+"""
+
+
+class WaveTidePageTests(unittest.TestCase):
+    def test_static_strings(self):
+        wave, tide = _page("wave"), _page("tide")
+        for s in ('<span id="wave-status">Wave source: N/A</span>', "SEA STATE",
+                  '<div class="sub" id="sea-state">No wave record available</div>',
+                  "Significant Wave Height (Hs)", "Maximum Wave Height (Hmax)",
+                  "WAVE HEIGHT AND DIRECTION (FROM)", "CURRENT SPEED AND DIRECTION (TOWARDS)",
+                  'id="current-parameters" class="current-rows"',
+                  'id="wave-parameters" class="kpis secondary"', "WAVE PARAMETERS",
+                  "WAVE TRENDS", '<div class="kpis primary">'):
+            with self.subTest(s=s):
+                self.assertIn(s, wave)
+        for s in ('<span id="tide-status">Tide source: N/A</span>',
+                  '<h2 id="tide-title">TIDE DATA</h2>',
+                  "<th>Parameter</th><th>Value</th><th>Unit</th>", "WATER LEVEL / CHART DATUM",
+                  "TEMPERATURE", "CONDUCTIVITY", '<div class="readout" id="tide-temp-value">--</div>',
+                  '<div class="readout" id="tide-cond-value">--</div>'):
+            with self.subTest(s=s):
+                self.assertIn(s, tide)
+        self.assertNotIn('id="wave-tp"', HTML)
+        self.assertNotIn('id="wave-direction"', HTML)
+
+    def test_script_strings_and_functions(self):
+        script = _script()
+        for fn in ("field(record,name)", "parameterField(record,def)", "renderField(item)",
+                   "renderRose(id,series,names,colors,emptyText,mode)", "drawTrend(",
+                   "waterLevelGauge(depth,sensorDepth,fresh)", "conductivityDial(value,fresh,"):
+            with self.subTest(fn=fn):
+                self.assertIn(f"function {fn}", script)
+        for s in ("'Wave direction unavailable in fixture','wave'",
+                  "'Current speed/direction unavailable in fixture','current'",
+                  "No wave direction from source",
+                  "Height values available; directional field unavailable",
+                  "Latest sample of ${directed.length}; ring scale from ${names.join(' / ')} history",
+                  "Ring scale 0 - ${max}", "'unit not established'", "Waiting for samples",
+                  "Wave/Tide source: N/A", "'Tide/Wave'", "No wave record available",
+                  "Tide source: N/A", "TIDE DATA AT ${tide.received_at.slice(11,19)} UTC",
+                  "vscale(temp,0,40,5,'#E5601F','#E21836',true)", "conductivityDial(cond,tideFresh,0,60)",
+                  "['Hs','Hmax'],['#009DD9','#FAAB18']", "['Current Speed'],['#E21836']",
+                  "text('wave-tp',", "text('wave-direction',", "Chart Datum", "mS/cm",
+                  'viewBox="0 0 340 340"', 'viewBox="0 0 300 240"', "#00B2BD", "#00708C",
+                  "#003653", 'stroke-dasharray="3 3"'):
+            with self.subTest(s=s):
+                self.assertIn(s, script)
+
+    def test_state_provides_what_the_page_reads(self):
+        model = _svf_model()
+        dashboard = LocalWebDashboard(model, "127.0.0.1", 0, tide_sensor_depth=4.27)
+        dashboard.start()
+        try:
+            with urlopen(dashboard.address + "/api/state", timeout=5) as r:
+                state = json.loads(r.read())
+        finally:
+            dashboard.stop()
+        self.assertEqual(state["tide_sensor_depth"], 4.27)
+        ws, defs = state["wave_tide"], state["parameter_definitions"]
+        self.assertEqual(ws["status"], "connected")
+        wave, tide = ws["latest_wave"], ws["latest_tide"]
+        self.assertEqual((wave["source_format"], tide["source_format"]), ("MidasDWR", "MidasDWR"))
+        self.assertEqual((len(ws["wave_history"]), len(ws["tide_history"])), (2, 2))
+
+        def resolve(record, aliases):
+            names = {f["name"].lower(): f for f in record["fields"]}
+            return next((names[a.lower()] for a in aliases if a.lower() in names), None)
+
+        for d in defs["wave"]:
+            with self.subTest(wave=d["label"]):
+                f = resolve(wave, d["aliases"])
+                self.assertIsNotNone(f)
+                self.assertIn("display_unit", f)
+        self.assertEqual(resolve(wave, ["SigWaveHeight", "Hs"])["display_unit"], "m")
+        self.assertEqual(resolve(wave, ["PeakDirection"])["value"], 129.2)
+        for label in ("Mean Water Level (p)", "Depth Standard Deviation (pd)",
+                      "Mean Temperature (T)", "Temperature Standard Deviation (Td)"):
+            d = next(d for d in defs["tide"] if d["label"] == label)
+            self.assertIsNotNone(resolve(tide, d["aliases"]), label)
+        for d in defs["current"][:3]:
+            self.assertIsNotNone(resolve(tide, d["aliases"]), d["label"])
+        self.assertEqual(set(tide["current_vector"]), {"speed", "direction"})
+        self.assertTrue(all(r["current_vector"] for r in ws["tide_history"]))
+        self.assertRegex(tide["received_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
+
+    def test_render_wave_and_tide_in_node(self):
+        from web_dashboard import snapshot_payload
+        state = json.dumps(snapshot_payload(_svf_model(), 4.27))
+        out = _node_run(_STUB + _script() + f"""
+renderWave({state});
+renderWave({{wave_tide:null,tide_sensor_depth:null,parameter_definitions:{{wave:[],current:[],tide:[]}}}});
+const empty=JSON.parse(JSON.stringify(els));
+renderWave({state});
+console.log(JSON.stringify({{full:els,empty,
+  field:renderField({{value:1.42,display_unit:null}}),field2:renderField({{value:10,display_unit:'m'}}),
+  na:renderField(undefined),nice:[0,0.7,1,1.2,2.1,3,6,11].map(niceCeil)}}));
+""")
+        r = json.loads(out)
+        self.assertEqual(r["field"], '1.42<span class="unit">unit not established</span>')
+        self.assertEqual(r["field2"], '10<span class="unit">m</span>')
+        self.assertEqual(r["na"], "N/A")
+        self.assertEqual(r["nice"], [1, 1, 1, 2, 2.5, 5, 10, 20])
+        full, empty = {k: v["innerHTML"] for k, v in r["full"].items()}, \
+            {k: v["innerHTML"] for k, v in r["empty"].items()}
+        self.assertEqual(full["wave-status"], "MidasDWR source: connected")
+        self.assertEqual(full["sea-state"], "Latest MidasDWR wave record at 10:39:00 UTC")
+        self.assertEqual(full["wave-rose-note"],
+                         "Latest sample of 2; ring scale from Hs / Hmax history")
+        self.assertIn("From 129.2°", full["wave-rose"])
+        self.assertEqual(full["current-rose-note"],
+                         "Latest sample of 2; ring scale from Current Speed history")
+        self.assertIn("Towards ", full["current-rose"])
+        self.assertEqual(full["wave-parameters"].count('class="card"'), 6)
+        self.assertIn("Mean Zero Up-Crossing Period (Tz)", full["wave-parameters"])
+        self.assertNotIn("Peak Direction", full["wave-parameters"])
+        self.assertIn('<span class="unit">kts</span>', full["current-parameters"])
+        self.assertEqual(full["current-parameters"].count("current-row"), 5)
+        self.assertEqual(full["wave-trends"].count("<polyline"), 3)
+        self.assertEqual(full["tide-title"], "TIDE DATA AT 10:31:00 UTC")
+        self.assertEqual(full["tide-status"], "MidasDWR tide source: connected")
+        self.assertEqual(full["tide-rows"].count("<tr>"), 8)
+        self.assertIn("<td>Mean Temperature (T)</td><td>29.761</td><td>°C</td>", full["tide-rows"])
+        self.assertEqual(full["tide-temp-value"], "29.76 °C")
+        self.assertEqual(full["tide-cond-value"], "--")
+        self.assertIn("Sensor 4.3 m below CD", full["tide-level"])
+        self.assertIn("m above CD", full["tide-level"])
+        self.assertIn("wave-tp", full)
+        # empty state (SPEC 6.B §11)
+        self.assertEqual(empty["wave-status"], "Wave/Tide source: N/A")
+        self.assertEqual(empty["sea-state"], "No wave record available")
+        self.assertEqual(empty["wave-hs"], "N/A")
+        self.assertEqual(empty["wave-rose-note"], "Wave direction unavailable in fixture")
+        self.assertEqual(empty["current-rose-note"], "Current speed/direction unavailable in fixture")
+        self.assertIn("Waiting for samples", empty["wave-trends"])
+        self.assertEqual(empty["tide-status"], "Tide source: N/A")
+        self.assertEqual(empty["tide-title"], "TIDE DATA")
+        self.assertEqual((empty["tide-temp-value"], empty["tide-cond-value"]), ("--", "--"))
+        self.assertIn(">--</text>", empty["tide-level"])
+
+    def test_rose_bar_fallback_in_node(self):
+        out = _node_run(_STUB + _script() + """
+renderRose('wave-rose',[[null,1.5,3]],['Hs','Hmax'],['#009DD9','#FAAB18'],'Wave direction unavailable in fixture','wave');
+console.log(JSON.stringify([els['wave-rose'].innerHTML,els['wave-rose-note'].innerHTML]));
+""")
+        rose, note = json.loads(out)
+        self.assertEqual(note, "Height values available; directional field unavailable")
+        self.assertIn('<div class="rose-bar hs" style="width:50%">Hs 1.500</div>', rose)
+        self.assertIn('<div class="rose-bar hmax" style="width:100%">Hmax 3.000</div>', rose)
+        self.assertIn("No wave direction from source", rose)
 
 
 if __name__ == "__main__":

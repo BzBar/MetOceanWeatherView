@@ -88,6 +88,7 @@ td{padding:8px;text-align:center;border-bottom:1px solid var(--line);font-varian
 .rose-bar{height:18px;margin:6px 0;border-radius:3px;color:#FFFFFF;font-size:12px;padding-left:6px}
 .rose-bar.hs{background:#009DD9}
 .rose-bar.hmax{background:#FAAB18}
+.current-row{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
 .trend-row{display:grid;grid-template-columns:minmax(120px,190px) 1fr;align-items:center;gap:8px}
 .tide-layout{display:grid;grid-template-columns:minmax(280px,2fr) minmax(0,5fr);gap:14px}
 .tide-gauges{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;text-align:center}
@@ -310,7 +311,177 @@ function summarize(weather){
   text('summary-row',cells.map(v=>`<td>${fmt(v)}</td>`).join(''));
   text('summary-title',`Rolling Summary (${history.length} samples) at ${weather.observed_time}`);
 }
-function renderWave(state){}
+function field(record,name){
+  if(!record)return undefined;
+  const key=String(name).toLowerCase();
+  return (record.fields||[]).find(f=>String(f.name).toLowerCase()===key);
+}
+function parameterField(record,def){
+  for(const alias of def.aliases){const f=field(record,alias);if(f)return f;}
+  return undefined;
+}
+function renderField(item){
+  if(!item)return 'N/A';
+  const v=Number(item.value).toFixed(3).replace(/0+$/,'').replace(/\.$/,'');
+  return `${v}<span class="unit">${escapeHtml(item.display_unit||'unit not established')}</span>`;
+}
+function niceCeil(raw){
+  if(!(raw>0))return 1;
+  const magnitude=Math.pow(10,Math.floor(Math.log10(raw)));
+  return [1,2,2.5,5,10].map(m=>m*magnitude).find(v=>v>=raw);
+}
+function renderRose(id,series,names,colors,emptyText,mode){
+  const note=id+'-note',directed=series.filter(r=>Number.isFinite(r[0]));
+  if(!directed.length){
+    const last=series[series.length-1],values=last?last.slice(1):[],maxValue=Math.max(...finite(values));
+    if(finite(values).length){
+      text(id,values.map((v,i)=>Number.isFinite(v)?`<div class="rose-bar ${['hs','hmax'][i]}" style="width:${Math.max(3,v/maxValue*100)}%">${escapeHtml(names[i])} ${v.toFixed(3)}</div>`:'').join('')+'<div class="message">No wave direction from source</div>');
+      text(note,'Height values available; directional field unavailable');
+    }else{
+      text(id,`<div class="message">${emptyText}</div>`);
+      text(note,emptyText);
+    }
+    return;
+  }
+  const max=niceCeil(Math.max(0,...directed.flatMap(r=>finite(r.slice(1))))),latest=directed[directed.length-1],dir=latest[0];
+  const c=170,r=118;
+  let s=`<svg viewBox="0 0 340 340"><circle cx="${c}" cy="${c}" r="${r}" fill="#FFFFFF"/>`;
+  for(let a=0;a<360;a+=45)s+=line([c,c],pt(c,c,r,a),'#DBDCDD',1);
+  [0.33,0.66,1].forEach(k=>{
+    s+=`<circle cx="${c}" cy="${c}" r="${(r*k).toFixed(1)}" fill="none" stroke="#8C8F93"/>`;
+    s+=`<text x="${c+4}" y="${(c-r*k+12).toFixed(1)}" font-size="11" fill="#6B6D6F">${(max*k).toFixed(2)}</text>`;
+  });
+  ['N','NE','E','SE','S','SW','W','NW'].forEach((l,i)=>{s+=label(pt(c,c,r+16,i*45),l,13,l==='N'?'#E21836':'#0B2D71',true);});
+  // Draw the largest value first so smaller wedges stay visible on top.
+  latest.slice(1).map((v,i)=>[v,i]).filter(e=>Number.isFinite(e[0])).sort((a,b)=>b[0]-a[0]).forEach(([v,i])=>{
+    const len=r*v/max;
+    if(mode==='wave'){
+      const pts=[[c,c]];
+      for(let k=0;k<=5;k++)pts.push(pt(c,c,len,dir-5+2*k));
+      s+=`<polygon points="${pts.map(p2).join(' ')}" fill="${colors[i]}" fill-opacity=".76"/>`;
+    }else{
+      const tip=pt(c,c,len,dir),size=Math.min(15,Math.max(8,len*.22));
+      s+=`<line x1="${c}" y1="${c}" x2="${tip[0].toFixed(1)}" y2="${tip[1].toFixed(1)}" stroke="${colors[i]}" stroke-width="4" stroke-linecap="round"/>`;
+      s+=`<polygon points="${[tip,pt(tip[0],tip[1],size,dir+150),pt(tip[0],tip[1],size,dir-150)].map(p2).join(' ')}" fill="${colors[i]}"/>`;
+    }
+  });
+  s+=`<text x="8" y="18" font-size="12" font-weight="bold" fill="#0B2D71">${mode==='wave'?'From':'Towards'} ${dir.toFixed(1)}°</text>`;
+  names.forEach((n,i)=>{
+    const v=latest[i+1];
+    s+=`<rect x="8" y="${28+i*16}" width="10" height="10" fill="${colors[i]}"/><text x="22" y="${37+i*16}" font-size="11" fill="#0B2D71">${escapeHtml(n)} ${Number.isFinite(v)?v.toFixed(3):'N/A'}</text>`;
+  });
+  s+=`<text x="8" y="332" font-size="11" fill="#6B6D6F">Ring scale 0 - ${max}</text></svg>`;
+  text(id,s);
+  text(note,`Latest sample of ${directed.length}; ring scale from ${names.join(' / ')} history`);
+}
+function drawTrend(records,def,color){
+  const points=records.map(r=>{const f=parameterField(r,def);return [Date.parse(r.received_at),f?f.value:null,f?f.display_unit:null];}).filter(p=>Number.isFinite(p[0])&&Number.isFinite(p[1]));
+  if(points.length<2)return '<span class="message">Waiting for samples</span>';
+  const el=document.getElementById('wave-trends'),W=Math.max(360,(el?el.clientWidth-210:0)||800-210),H=120,L=58,R=W-10,T=8,B=92;
+  const ts=points.map(p=>p[0]),vs=points.map(p=>p[1]);
+  const t0=Math.min(...ts),t1=Math.max(...ts),lo=Math.min(...vs),hi=Math.max(...vs);
+  const x=t=>L+(t-t0)/((t1-t0)||1)*(R-L),y=v=>B-(v-lo)/((hi-lo)||1)*(B-T);
+  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%">`;
+  [lo,(lo+hi)/2,hi].forEach(v=>{
+    s+=`<line x1="${L}" y1="${y(v).toFixed(1)}" x2="${R}" y2="${y(v).toFixed(1)}" stroke="#DBDCDD" stroke-dasharray="3 3"/>`;
+    s+=`<text x="${L-4}" y="${y(v).toFixed(1)}" text-anchor="end" dominant-baseline="central" font-size="10" fill="#6B6D6F">${v.toFixed(2)}</text>`;
+  });
+  [0,.5,1].forEach(k=>{
+    const t=t0+(t1-t0)*k;
+    s+=`<text x="${x(t).toFixed(1)}" y="${B+18}" text-anchor="${['start','middle','end'][k*2]}" font-size="10" fill="#6B6D6F">${new Date(t).toISOString().slice(11,19)}</text>`;
+  });
+  s+=`<text x="4" y="${T+10}" font-size="10" fill="#6B6D6F">${escapeHtml(points[points.length-1][2]||'')}</text>`;
+  s+=`<polyline points="${points.map(p=>x(p[0]).toFixed(1)+','+y(p[1]).toFixed(1)).join(' ')}" fill="none" stroke="${color}" stroke-width="2"/>`;
+  return s+'</svg>';
+}
+function waterLevelGauge(depth,sensorDepth,fresh){
+  const surface=Number.isFinite(sensorDepth)&&Number.isFinite(depth)?sensorDepth-depth:NaN,marks=finite([-5,15,surface,sensorDepth]);
+  const top=Math.floor((Math.min(...marks)-1)/5)*5,bottom=Math.ceil((Math.max(...marks)+1)/5)*5;
+  const X=70,Wd=30,Y0=10,Ht=250,y=v=>Y0+(v-top)/(bottom-top)*Ht;
+  let s='<svg viewBox="0 0 300 300"><defs><linearGradient id="tideWater" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#009DD9"/><stop offset="1" stop-color="#0B2D71"/></linearGradient></defs>';
+  s+=`<rect x="${X}" y="${Y0}" width="${Wd}" height="${Ht}" rx="8" fill="#FFFFFF" stroke="#8C8F93" stroke-width="2"/>`;
+  if(Number.isFinite(surface)){
+    const ys=y(surface);
+    s+=`<rect x="${X}" y="${ys.toFixed(1)}" width="${Wd}" height="${(Y0+Ht-ys).toFixed(1)}" rx="8" fill="url(#tideWater)"/>`;
+    s+=line([X-6,ys],[X+Wd+6,ys],'#0066B2',2);
+    s+=`<text x="${X+Wd+10}" y="${ys.toFixed(1)}" dominant-baseline="central" font-size="11" fill="#0066B2">Surface ${Math.abs(surface).toFixed(2)} m ${surface<0?'above':'below'} CD</text>`;
+  }
+  for(let v=top;v<=bottom;v++){
+    const major=v%5===0;
+    s+=line([X-(major?10:5),y(v)],[X,y(v)],'#6B6D6F',1);
+    if(major)s+=`<text x="${X-13}" y="${y(v).toFixed(1)}" text-anchor="end" dominant-baseline="central" font-size="11" fill="#6B6D6F">${v}</text>`;
+  }
+  s+=`<line x1="${X-10}" y1="${y(0).toFixed(1)}" x2="${X+Wd+10}" y2="${y(0).toFixed(1)}" stroke="#FAAB18" stroke-width="2" stroke-dasharray="5 4"/>`;
+  s+=`<text x="${X+Wd+14}" y="${(y(0)+14).toFixed(1)}" font-size="11" font-weight="bold" fill="#FAAB18">Chart Datum</text>`;
+  if(Number.isFinite(sensorDepth)){
+    const yd=y(sensorDepth);
+    s+=`<rect x="${X+3}" y="${(yd-7).toFixed(1)}" width="${Wd-6}" height="14" rx="7" fill="#003653"/><circle cx="${X+Wd/2}" cy="${yd.toFixed(1)}" r="4" fill="${fresh?'#769231':'#FAAB18'}"/>`;
+    s+=`<text x="${X+Wd+10}" y="${yd.toFixed(1)}" dominant-baseline="central" font-size="11" fill="#003653">Sensor ${sensorDepth.toFixed(1)} m below CD</text>`;
+  }
+  s+=`<text x="150" y="288" text-anchor="middle" font-size="15" font-weight="bold" fill="${fresh?'#0B2D71':'#FAAB18'}">${Number.isFinite(depth)?'Depth '+depth.toFixed(3)+' m':'--'}</text>`;
+  return s+'</svg>';
+}
+function conductivityDial(value,fresh,min=0,max=60){
+  const c=150,r=120,angle=v=>-120+240*clamp((v-min)/(max-min),0,1);
+  const arc=(a0,a1)=>`M${p2(pt(c,c,r,a0))} A${r} ${r} 0 ${a1-a0>180?1:0} 1 ${p2(pt(c,c,r,a1))}`;
+  let s='<svg viewBox="0 0 300 240"><defs><linearGradient id="condArc" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#00B2BD"/><stop offset="1" stop-color="#00708C"/></linearGradient></defs>';
+  s+=`<path d="${arc(-120,120)}" fill="none" stroke="#DBDCDD" stroke-width="12" stroke-linecap="round"/>`;
+  if(Number.isFinite(value)&&angle(value)>-120)s+=`<path d="${arc(-120,angle(value))}" fill="none" stroke="url(#condArc)" stroke-width="12" stroke-linecap="round"/>`;
+  for(let v=min;v<=max;v+=2){
+    const major=v%10===0;
+    s+=line(pt(c,c,r-10,angle(v)),pt(c,c,major?r-22:r-16,angle(v)),major?'#0B2D71':'#6B6D6F',major?2:1);
+    if(major)s+=label(pt(c,c,r-36,angle(v)),v,12,'#0B2D71',false);
+  }
+  if(Number.isFinite(value))s+=needle(c,c,angle(value),r-18,4,fresh?'#E21836':'#FAAB18',0);
+  return s+`<circle cx="${c}" cy="${c}" r="7" fill="#0B2D71"/>${label([150,215],'mS/cm',13,'#6B6D6F',false)}</svg>`;
+}
+function renderWave(state){
+  const ws=state.wave_tide,defs=state.parameter_definitions||{wave:[],current:[],tide:[]};
+  const wave=ws?ws.latest_wave:null,tide=ws?ws.latest_tide:null;
+  const age=ws&&ws.age_seconds!==null?`${Math.floor(ws.age_seconds)} s`:'N/A',updated=(ws&&ws.last_update_time)||'N/A';
+  const W=defs.wave,byLabel=(list,l)=>list.find(d=>d.label===l)||{aliases:[]};
+  const hsDef=byLabel(W,'Significant Wave Height (Hs)'),hmaxDef=byLabel(W,'Maximum Wave Height (Hmax)'),tpDef=byLabel(W,'Spectral Peak Period (Tp)');
+  text('wave-status',ws?escapeHtml(`${(wave&&wave.source_format)||(tide&&tide.source_format)||'Tide/Wave'} source: ${ws.status}`):'Wave/Tide source: N/A');
+  text('wave-age',age);
+  text('wave-updated',updated);
+  text('sea-state',wave?`Latest ${escapeHtml(wave.source_format)} wave record at ${wave.received_at.slice(11,19)} UTC`:'No wave record available');
+  text('wave-hs',renderField(parameterField(wave,hsDef)));
+  text('wave-hmax',renderField(parameterField(wave,hmaxDef)));
+  text('wave-tp',renderField(parameterField(wave,tpDef)));
+  text('wave-direction',renderField(field(wave,'PeakDirection')));
+  const primary=new Set(['hs','sigwaveheight','hmax','maxwaveheight','peakdirection','meandirection','peakfrequency']);
+  text('wave-parameters',W.filter(d=>!d.aliases.some(a=>primary.has(a.toLowerCase())))
+    .map(d=>`<div class="card"><div class="label">${escapeHtml(d.label)}</div><div class="value">${renderField(parameterField(wave,d))}</div></div>`).join(''));
+  const waveHistory=ws?ws.wave_history:[],tideHistory=ws?ws.tide_history:[];
+  const value=(r,d)=>{const f=parameterField(r,d);return f?f.value:null;};
+  const pdir=r=>{const f=field(r,'PeakDirection');return f?f.value:null;};
+  renderRose('wave-rose',waveHistory.map(r=>[pdir(r),value(r,hsDef),value(r,hmaxDef)]).filter(r=>finite(r.slice(1)).length),
+    ['Hs','Hmax'],['#009DD9','#FAAB18'],'Wave direction unavailable in fixture','wave');
+  const vectors=(wave&&wave.source_format==='MidasDWR'?tideHistory:waveHistory).filter(r=>r.current_vector);
+  renderRose('current-rose',vectors.map(r=>[r.current_vector.direction,r.current_vector.speed]),
+    ['Current Speed'],['#E21836'],'Current speed/direction unavailable in fixture','current');
+  const current=wave&&wave.source_format==='730D'?wave:wave&&wave.source_format==='MidasDWR'?tide:null;
+  const cv=current?current.current_vector:null;
+  const rows=[['Current Speed',cv?{value:cv.speed,display_unit:'kts'}:undefined],['Current Direction',cv?{value:cv.direction,display_unit:'degree'}:undefined]]
+    .concat(defs.current.slice(0,3).map(d=>[d.label,parameterField(current,d)]));
+  text('current-parameters',rows.map(([l,item])=>`<div class="current-row"><span>${escapeHtml(l)}</span><strong>${renderField(item)}</strong></div>`).join(''));
+  text('wave-trends',[[hsDef,'#009DD9'],[hmaxDef,'#FAAB18'],[tpDef,'#769231']]
+    .map(([d,color])=>`<div class="trend-row"><div class="label">${escapeHtml(d.label||'')}</div><div>${drawTrend(waveHistory,d,color)}</div></div>`).join(''));
+  // Tide page
+  text('tide-status',tide?escapeHtml(`${tide.source_format} tide source: ${ws.status}`):'Tide source: N/A');
+  text('tide-age',age);
+  text('tide-updated',updated);
+  text('tide-title',tide?`TIDE DATA AT ${tide.received_at.slice(11,19)} UTC`:'TIDE DATA');
+  text('tide-rows',defs.tide.map(d=>{const f=parameterField(tide,d);return `<tr><td>${escapeHtml(d.label)}</td><td>${f?Number(f.value).toFixed(3):''}</td><td>${f&&f.display_unit?escapeHtml(f.display_unit):''}</td></tr>`;}).join(''));
+  const tideFresh=!!ws&&ws.status==='connected';
+  const tv=aliases=>{const f=parameterField(tide,{aliases});return f?f.value:null;};
+  const depth=tv(['Depth','p']),temp=tv(['Temperature','T']),cond=tv(['Conductivity','C']);
+  text('tide-level',waterLevelGauge(depth,state.tide_sensor_depth,tideFresh));
+  text('tide-temp',vscale(temp,0,40,5,'#E5601F','#E21836',true));
+  text('tide-temp-value',Number.isFinite(temp)?`${temp.toFixed(2)} °C`:'--');
+  text('tide-cond',conductivityDial(cond,tideFresh,0,60));
+  text('tide-cond-value',Number.isFinite(cond)?`${cond.toFixed(3)} mS/cm`:'--');
+}
 function renderCurrent(state){}
 function renderMotion(state){}
 async function refresh(){
