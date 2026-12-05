@@ -1,0 +1,65 @@
+# Phase 3 – Modern dashboards and MetOcean Overview (design decisions)
+
+Agreed with the owner on 2026-12-06 (grilling rounds Q1–Q20, Q18 revised). Tickets T22–T29 implement this. Phase 1 behaviour (SPEC) stays intact under `/classic`.
+
+## 1. Scope
+| Area | Decision |
+|---|---|
+| Surface | New **Modern web UI** at `/`. Verified Phase 1 pages move unchanged to `/classic`. Desktop app unchanged except an "Open web dashboard" button. |
+| Users | Offshore operations first ("can we work now, what's the trend?"), shore monitoring second. |
+| Screens | 1920×1080 first (Overview fits one screen, no scroll); good on laptop (≈1440×900); usable on tablet. |
+| Tech | Zero new runtime dependencies: stdlib HTTP + inline SVG/JS, offline. A small vendored chart library only if a specific chart is too costly to hand-build (owner to approve). |
+| Style | Dark control-room theme by default, light theme toggle (remembered in `localStorage`); brand colours as accents (navy `#0B2D71`, red `#E21836`, cyan `#009DD9`, amber `#FAAB18`, green `#769231`). |
+| Units / time | Units unchanged (kts, m, hPa, °C, °). UTC first, local time second, e.g. `18:52 UTC (01:52 local)`. |
+
+## 2. URL / API surface (deliberate deviation from SPEC 6.B §3, documented)
+| Path | Content |
+|---|---|
+| `GET /` | Modern app (Overview · Weather · Waves & Tide · Current · Motion) |
+| `GET /classic` | Phase 1 `WEB_DASHBOARD_HTML`, unchanged |
+| `GET /api/state` | Phase 1 payload, unchanged (Classic depends on it) |
+| `GET /api/modern` | Modern payload: `/api/state` content + per-source freshness thresholds and stale flags, location name, limit evaluation, pressure tendency |
+| `GET /api/history/3h`, `/api/history/24h` | Weather trend series (and wave Hs/Hmax series) for the window |
+Exact path matching, `Cache-Control: no-store`, no raw messages, everything else 404 – same rules as Phase 1.
+
+## 3. Overview page content (priority order, one 1080p screen)
+1. Header: `MetOcean Overview · <[AMOL] LocationName>` (fallback `MetRTGen2`), UTC + local clock, data-health chip `n/m sources live`, theme toggle.
+2. **Limits strip**: one overall status (worst of all) + each limited value as `Wind 28/35 kts` with its colour.
+3. **Wind**: speed, gust, direction for both anemometers; directions tagged **REL** (relative to vessel).
+4. **Sea state**: Hs, Hmax, Tp, peak wave direction.
+5. **Weather**: pressure + 3 h tendency, temperature, humidity.
+6. **Tanker motion**: pitch, roll, heave now + CAP 437 maxima.
+7. **Current / tide**: surface current speed + direction, water level.
+8. **Trends**: wind speed + gust and Hs + Hmax; 3 h default, 24 h option.
+9. **Data health**: status + age per source, greyed when stale.
+
+## 4. Operational limits (one general set – not per operation)
+```
+[Operational_Limits]
+AmberFraction     = 0.8
+WindSpeedLimit    = 35    ; kts   [VERIFY]
+WindGustLimit     = 40    ; kts   [VERIFY]
+HsLimit           = 1.5   ; m     [VERIFY]
+HmaxLimit         = 2.5   ; m     [VERIFY]
+PitchLimit        = 3     ; deg   [VERIFY] tanker motion, |value|
+RollLimit         = 3     ; deg   [VERIFY] tanker motion, |value|
+HeaveLimit        = 2     ; m     [VERIFY] tanker motion, |value|
+CurrentSpeedLimit = 1.5   ; kts   [VERIFY] surface level (optional key)
+```
+* Allowed keys: exactly the list above. Unknown key or non-positive limit → `ConfigurationError`. A missing key = that value is not checked. Missing section = no limits strip.
+* Values checked: wind = **max of the two anemometers** (speed; gust likewise); Hs = `SigWaveHeight`, Hmax = `MaxWaveHeight` of the latest wave record; pitch/roll/heave = |latest motion|; current = surface rose speed.
+* Status: **green** `< AmberFraction × limit`; **amber** `≥ AmberFraction × limit` and `< limit`; **red** `≥ limit`; **unknown (grey)** when the source is stale or the value is missing — never green without fresh data.
+* Overall status = worst, ordered red > amber > unknown > green.
+* No sound, no pop-ups, no email.
+
+## 5. Freshness
+Modern pages use each sensor's `FreshnessThresholdSeconds` (Met 5, Current 900, TideWave 1800, Motion 60 in the shipped INI). Classic keeps its hard-coded 10 s. Demo INI sets Met to 15 s; the shipped Met value (5 s = replay delay) is flagged for owner review.
+
+## 6. History (server-side, in memory, lost on restart)
+* Weather: one sample per ≥10 s of observation time, 24 h ring (8,640 samples): time, ws1, ws2, wg1, wg2, wd1, wd2, pressure, temperature, humidity.
+* Wave/tide: existing 360-record histories. Current: existing 30 rows. Motion: existing 60 s.
+* Pressure tendency over 3 h: Δ > +1.0 hPa rising, Δ < −1.0 hPa falling, else steady; Δ ≤ −3.0 hPa → amber "rapid fall"; < 3 h of data → "building…".
+* Persistence to disk: out of scope (later).
+
+## 7. Testing and review
+Python unit tests (limits, history, config, API); node-run render tests for the Modern JS (same pattern as `tests/test_web_page.py`); permanent `config/metrtgen2_demo.ini` (all four sensors); one screenshot per ticket for owner review; `PROGRESS_LOG.md` updated and committed with every ticket; stop for owner OK after each ticket.
