@@ -1,0 +1,6 @@
+T	p=15.267	pd=0.021	T=29.795	Td=0.006
+>
+th	hts	Hs	ETAMAX	ETAMIN	T1	Tz	Tp	T1/3	Hmax	E
+dBar abs	dBar	dBar	dBar	dBar	Secs	Secs	Secs	Secs	dBar	dBar^2.secs
+15.261394	-0.000006	0.294395	0.252048	-0.289718	3.257405	3.181594	3.011765	3.162353	0.462200	54.573203
+>
