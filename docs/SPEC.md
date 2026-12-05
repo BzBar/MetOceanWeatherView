@@ -282,6 +282,7 @@ out: ws1 8.8088  wd1 254.5614 (=(255.8-2.0)*1.003)  wg1 7.7  ws2 0.0  wd2 0.0  w
 in : 20-06-12 09:22:35 009.0 252.2 008.0 006.0 237.9 005.9 029.5 067.0 1006.0 000.0
 out: ws1 9.009  wd1 250.9506  wg1 8.0 (max of 7.7, 8.0)  ws2 0.0  wd2 0.0  wg2 5.9  pressure 1018.5235...
 Pure function checks (tests): correct_pressure(1000,True,0)=999.6900; (1000,True,35)=1003.952; (1006→1002.1238 with const 0 height 20); disabled → input; None → None; 0 or negative → None.
+> **Reconstruction note (T04):** the photo (IMG_3557 line 274) reads `1006→1002.1238` as transcribed, but the formula gives 1008.2731 for 1006 and 1002.1238 for **1000** (h=20). The primary golden 1018.5235 (=correct(1016,h=20)) reproduces, so this example is treated as a typo in the original spec; the test keeps it as `expectedFailure`.
 ```
 Calibration with test config (ws1 const 1.0 factor 2.0, input 3.0) = 8.0; wd1 const -2, input -350, heading 20 → 28.0.
 
