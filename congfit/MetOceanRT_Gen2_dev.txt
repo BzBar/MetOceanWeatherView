@@ -1,0 +1,50 @@
+; Gen2 development sample, old POC layout (SPEC 5.1): Enabled/Name/SourceType
+; sensor sections and a [File] section used by the RMYoung section.
+
+[System]
+Mode = development
+InputMode = File
+CaptureDirectory = data\capture
+SharedReportDirectory = data\reports
+ActiveSensor = RMYoung
+DashboardPort = 8501
+DashboardRefreshSeconds = 1
+DashboardDebug = 1
+DevelopmentBindAddress = 127.0.0.1
+TestSiteBindAddress = 192.168.0.154
+
+[RMYoung]
+Enabled = 1
+Name = RM Young weather station
+Model = RM Young
+Protocol = ASCII
+FreshnessThresholdSeconds = 10
+SourceType = File
+
+[File]
+FilePath = data\RMYoung_2.txt
+ReplayIntervalMs = 1000
+Loop = 0
+
+[Motion_Source]
+Enabled = 1
+Name = Motion
+FreshnessThresholdSeconds = 60
+SourceType = Port
+DataFormat = TSS1
+Port = 5
+BaudRate = 9600
+Parity = Even
+DataBits = 7
+StopBits = 1
+TimeoutMs = 2000
+FlowControl = none
+Encoding = ascii
+LineTerminator = \r\n
+
+[TideWave_Source]
+Enabled = 0
+Name = Wave and tide
+FreshnessThresholdSeconds = 1800
+DataSource = NONE
+DataFormat = MidasDWR

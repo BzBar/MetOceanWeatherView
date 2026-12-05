@@ -1,0 +1,82 @@
+; Gen2 sample, legacy MetOceanRT layout + [System] + [RTDataLogger] (SPEC 5.1).
+; Met on a live COM port; RTDataLogger present but off.
+
+[System]
+Mode = test_site
+InputMode = Port
+CaptureDirectory = data\capture
+SharedReportDirectory = data\reports
+ActiveSensor = Met_Source
+DashboardPort = 8501
+DashboardRefreshSeconds = 1
+DashboardDebug = 0
+DevelopmentBindAddress = 127.0.0.1
+TestSiteBindAddress = 192.168.0.154
+
+[AMOL]
+TestMode = 0
+LoggingMode = 5
+MetOceanVersion = 4.0.0.0
+LocationID = 900
+LocationName = TEST
+LocationShortName = TEST
+WebSvcURL = https://api-test.example.invalid
+
+[RTDataLogger]
+Enabled = 0
+DllFolder = RTDataLogger
+LoggingDir = RTDataLogger_LogFiles
+
+[Met_Source]
+DataSource = PORT
+DataFormat = RMYoung
+Name = RM Young weather station
+Model = RM Young
+Protocol = ASCII
+FreshnessThresholdSeconds = 5
+ComPortNo = 3
+ComPortBaud = 9600
+ComPortParity = 0
+ComPortBitLength = 8
+ComPortStopBits = 1
+TimeoutMs = 5000
+FlowControl = none
+Encoding = ascii
+LineTerminator = \r\n
+LogRaw = 1
+
+[Current_Source]
+DataSource = FILE
+DataFormat = AWAC
+Name = Current profiler
+FreshnessThresholdSeconds = 900
+FilePath = data\AWAC_BELQ_bin_can_run.txt
+FileReadDelay = 1000
+Loop = 1
+
+[Motion_Source]
+DataSource = NONE
+DataFormat = TSS1
+
+[Nav_Source]
+DataSource = NONE
+
+[GPS_Source]
+DataSource = NONE
+
+[TideWave_Source]
+DataSource = NONE
+DataFormat = MidasDWR
+
+[ADCP_Configuration]
+HeadDepth = 6.8
+Blanking = 2
+BinSize = 2
+NumberOfBins = 30
+UpdateRate = 600
+
+[TideWave_Configuration]
+HeadDepth = 4.27
+WaterLevelCorrection = 0
+UpdateRate = 1
+RemoteTideWaveLocationId = 3

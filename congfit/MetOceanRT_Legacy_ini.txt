@@ -1,0 +1,147 @@
+; Legacy MetOceanRT.ini sample (reconstructed, SPEC 5.1). Location 61 "BUK".
+; The PROD URL is redacted: placeholder host only.
+
+[AMOL]
+TestMode = 0
+LoggingMode = 3
+MetOceanVersion = 4.0.0.0
+LocationID = 61
+LocationName = BUK
+LocationShortName = BUK
+WebSvcURL = https://example.invalid/
+
+[Met_Source]
+DataSource = PORT
+DataFormat = RMYoung
+ComPortNo = 3
+ComPortBaud = 9600
+ComPortParity = 0
+ComPortBitLength = 8
+ComPortStopBits = 1
+FileReadDelay = 1000
+LogRaw = 1
+
+[Motion_Source]
+DataSource = PORT
+DataFormat = TSS1
+ComPortNo = 5
+ComPortBaud = 9600
+ComPortParity = 0
+ComPortBitLength = 8
+ComPortStopBits = 1
+FileReadDelay = 1000
+LogRaw = 0
+
+[Nav_Source]
+DataSource = NONE
+DataFormat = NMEA
+ComPortNo = 6
+ComPortBaud = 4800
+ComPortParity = 0
+ComPortBitLength = 8
+ComPortStopBits = 1
+FileReadDelay = 1000
+LogRaw = 0
+
+[GPS_Source]
+DataSource = NONE
+DataFormat = NMEA
+ComPortNo = 7
+ComPortBaud = 4800
+ComPortParity = 0
+ComPortBitLength = 8
+ComPortStopBits = 1
+FileReadDelay = 1000
+LogRaw = 0
+
+[Current_Source]
+DataSource = PORT
+DataFormat = AWAC
+ComPortNo = 4
+ComPortBaud = 9600
+ComPortParity = 0
+ComPortBitLength = 8
+ComPortStopBits = 1
+FileReadDelay = 1000
+LogRaw = 0
+
+[TideWave_Source]
+DataSource = PORT
+DataFormat = MidasDWR
+ComPortNo = 8
+ComPortBaud = 9600
+ComPortParity = 0
+ComPortBitLength = 8
+ComPortStopBits = 1
+FileReadDelay = 1000
+LogRaw = 0
+
+[WindSensorConfig]
+WindtrackerPortNumber = 14
+WindDirectionReference = TRUE
+LocationImageType = 2
+
+[WindSensorNames]
+WindSensor1Label = Starboard
+WindSensor2Label = Port
+
+[HeaveDisplay]
+HeaveAtSensorEnabled = 0
+
+[Manual_Heading]
+ManualHeading = 0
+TurretLatitude = 0
+TurretLongitude = 0
+CentrelineCorrection = 0
+
+[ADCP_Configuration]
+HeadDepth = 6.8
+Blanking = 2
+BinSize = 2
+NumberOfBins = 30
+UpdateRate = 600
+
+[TideWave_Configuration]
+HeadDepth = 4.27
+WaterLevelCorrection = 0
+UpdateRate = 1
+RemoteTideWaveLocationId = 3
+
+[Met_EmailWarnings_Configuration]
+EmailWarningsEnabled = 0
+SmtpServer = smtp.example.invalid
+FromAddress = metocean@example.invalid
+ToAddresses = operator@example.invalid
+WindSpeedWarningLimit = 35
+WarningIntervalMinutes = 60
+
+[Met_Calibration]
+WindSpeed1Enabled = 1
+WindSpeed1Constant = 0
+WindSpeed1Factor = 1
+WindDirection1Enabled = 1
+WindDirection1Constant = 0
+WindDirection1Factor = 1
+WindSpeed2Enabled = 1
+WindSpeed2Constant = 0
+WindSpeed2Factor = 1
+WindDirection2Enabled = 1
+WindDirection2Constant = 0
+WindDirection2Factor = 1
+TemperatureEnabled = 1
+TemperatureConstant = 0
+TemperatureFactor = 1
+HumidityEnabled = 1
+HumidityConstant = 0
+HumidityFactor = 1
+PressureEnabled = 1
+PressureConstant = 0
+PressureFactor = 1
+PressureHeight = 20
+RainfallEnabled = 1
+RainfallConstant = 0
+RainfallFactor = 1
+
+[MetOceanRT]
+WebServer.DirectoryIndex = index.htm
+TcpAccess = Y
