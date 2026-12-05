@@ -15,17 +15,320 @@ from wave_tide import (CURRENT_PARAMETER_DEFINITIONS, TIDE_PARAMETER_DEFINITIONS
 
 DEFAULT_FRESHNESS_SECONDS = 60.0
 
-# Placeholder page; T12-T14 replace it with the full single-file dashboard.
-WEB_DASHBOARD_HTML = """<!doctype html>
+# Single-file page (SPEC 6.B §2, §5, §6); raw string, never .format()ed. T13/T14 fill the stubs.
+WEB_DASHBOARD_HTML = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MetRTGen2 | Meteorology</title>
+<style>
+:root{color-scheme:light;--bg:#EDEDEE;--panel:#FFFFFF;--line:#DBDCDD;--text:#0B2D71;--muted:#6B6D6F;--accent:#0B2D71;--chevron-red:#E21836;--stale:#FAAB18;--ok:#769231;--bad:#E21836;--speed:#0066B2;--gust:#E21836}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 "Segoe UI",sans-serif;color:var(--text);background:linear-gradient(145deg,#EDEDEE,#EDEDEE 60%,#EDEDEE);min-height:100vh}
+header{background:#0B2D71;color:#FFFFFF;padding:22px clamp(18px,5vw,64px) 14px;border-bottom:4px solid #E21836}
+.eyebrow{color:#009DD9;font-size:12px;font-weight:700;letter-spacing:.14em}
+h1{margin:4px 0 0;font-size:clamp(25px,4vw,38px);letter-spacing:.02em}
+nav{display:flex;gap:8px;padding:0 clamp(18px,5vw,64px);border-bottom:1px solid var(--line);background:var(--panel)}
+nav button{padding:12px 16px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font:inherit;cursor:pointer}
+nav button.active{color:var(--accent);font-weight:700;border-bottom-color:var(--chevron-red)}
+main{max-width:1500px;margin:auto;padding:clamp(14px,3vw,32px) clamp(14px,4vw,48px)}
+[hidden]{display:none!important}
+h2,h3{margin:0 0 8px}
+.status{display:flex;flex-wrap:wrap;gap:18px;align-items:center;margin-bottom:14px;color:var(--muted)}
+.status strong{color:var(--text)}
+.dot{color:var(--ok)}
+.dot.bad{color:var(--bad)}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px}
+.panel h2{font-size:14px;letter-spacing:.08em}
+.panels .panel{background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:10px;padding:16px;text-align:center}
+.panels .panel h2{font-size:16px;letter-spacing:.08em;margin:0}
+.panels svg{display:block;width:100%;max-width:240px;margin:8px auto}
+.sub{color:var(--muted);font-size:12px}
+.readout{font-size:26px;font-weight:700}
+.pair{display:flex;justify-content:center;gap:18px;font-size:20px;font-weight:700}
+.speed{color:var(--speed)}
+.gust{color:var(--gust)}
+.stale{color:var(--stale)!important}
+.caption{font-size:12px;color:var(--muted)}
+.label{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+.scales{display:flex;justify-content:center;gap:12px}
+.scales>div{flex:1}
+.scales svg{max-width:150px}
+.scales #thermo svg,.scales #humid svg{max-width:110px}
+.summary{margin-top:14px;background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:10px;padding:14px}
+.summary-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.summary-head h3{margin:0;font-size:16px}
+.leds{display:flex;flex-wrap:wrap;align-items:center;gap:16px;font-size:13px;color:var(--muted)}
+.led{display:inline-block;width:12px;height:12px;border-radius:50%;background:#DBDCDD;margin-right:6px;vertical-align:middle}
+.led.on{background:#76B82A;box-shadow:0 0 6px #76B82A}
+.led.off{background:var(--bad)}
+#motion .led{background:#BFC2C6}
+#motion .led.on{background:#76B82A;box-shadow:0 0 6px #76B82A}
+#motion .led.off{background:var(--bad)}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{background:#0B2D71;color:#FFFFFF;padding:8px;font-size:12px;letter-spacing:.06em}
+td{padding:8px;text-align:center;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.summary table{min-width:760px}
+.message{margin-top:12px;color:var(--muted)}
+.error{color:var(--bad)}
+.card{background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:6px;padding:16px;min-height:110px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpis.primary{grid-template-columns:repeat(2,minmax(0,1fr))}
+.value{font-size:clamp(24px,3.3vw,38px);font-weight:700}
+.kpis.primary .value{font-size:clamp(34px,4vw,50px)}
+.kpis.secondary .value{font-size:17px}
+.unit{font-size:14px;margin-left:5px;color:var(--muted);font-weight:400}
+.kpis.secondary .unit{font-size:11px}
+.wt-panel{background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.wave-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.rose svg{display:block;width:100%;max-width:340px;margin:auto}
+.rose-bar{height:18px;margin:6px 0;border-radius:3px;color:#FFFFFF;font-size:12px;padding-left:6px}
+.rose-bar.hs{background:#009DD9}
+.rose-bar.hmax{background:#FAAB18}
+.trend-row{display:grid;grid-template-columns:minmax(120px,190px) 1fr;align-items:center;gap:8px}
+.tide-layout{display:grid;grid-template-columns:minmax(280px,2fr) minmax(0,5fr);gap:14px}
+.tide-gauges{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;text-align:center}
+.tide-gauges svg{display:block;width:100%;max-width:280px;margin:auto}
+#tide-temp svg{max-width:120px}
+.tide-table td:nth-child(2){text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.tide-table td:nth-child(3){text-align:left;color:var(--muted)}
+.cur-layout{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,1.2fr);gap:12px}
+.cur-layout svg{display:block;width:100%}
+.mo-layout{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr);gap:12px}
+.mo-col{display:grid;gap:12px;align-content:start}
+.mo-stats,.mo-dials{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mo-col svg{display:block;width:100%;margin:auto}
+#motion th{background:#F3F4F6;color:var(--text)}
+.mo-read{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.mo-name{font-size:16px;font-weight:600}
+.mo-cap td{font-size:18px;font-weight:600}
+@media (max-width:1180px){.cur-layout{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:980px){.tide-layout,.mo-layout{grid-template-columns:1fr}}
+@media (max-width:820px){.wave-layout{grid-template-columns:1fr}}
+@media (max-width:700px){.cur-layout{grid-template-columns:1fr}}
+@media (max-width:560px){header{padding-top:18px}main{padding:16px 12px}nav{padding:0 12px}nav button{padding:10px 11px}.card{padding:12px;min-height:96px}.kpis.primary{grid-template-columns:1fr}}
+</style>
 </head>
 <body>
 <header><div class="eyebrow">METRTGEN2 / LOCAL READ-ONLY VIEW</div><h1>Meteorology</h1></header>
-<main id="meteorology" class="page"><div id="notice" class="message">Waiting for SharedInputModel...</div></main>
+<nav><button class="active" data-page="meteorology">Meteorology</button><button data-page="wave">Wave</button><button data-page="tide">Tide</button><button data-page="current">Current</button><button data-page="motion">Motion</button></nav>
+<main id="meteorology" class="page">
+<div class="status"><span id="connection"><span class="dot bad">●</span> N/A</span><span>Age: <strong id="age">N/A</strong></span><span>Updated: <strong id="updated">N/A</strong></span></div>
+<section class="panels">
+<article class="panel"><h2>ANEMOMETER 1</h2><div class="sub">Starboard</div><div id="compass1"></div><div class="readout" id="direction1">--</div><div class="caption">Wind Direction (from)</div><div id="dial1"></div><div class="pair"><span class="speed" id="wind1">Speed -- kts</span><span class="gust" id="gust1">Gust -- kts</span></div></article>
+<article class="panel"><h2>ANEMOMETER 2</h2><div class="sub">Port</div><div id="compass2"></div><div class="readout" id="direction2">--</div><div class="caption">Wind Direction (from)</div><div id="dial2"></div><div class="pair"><span class="speed" id="wind2">Speed -- kts</span><span class="gust" id="gust2">Gust -- kts</span></div></article>
+<article class="panel"><h2>WEATHER STATION</h2><div class="sub">Pressure / Temperature / Humidity</div><div id="baro"></div><div class="readout" id="pressure">--</div><div class="caption">Barometric Pressure</div><div class="scales"><div><div id="thermo"></div><div class="readout" id="temperature">--</div></div><div><div id="humid"></div><div class="readout" id="humidity">--</div></div></div></article>
+</section>
+<section class="summary">
+<div class="summary-head"><h3 id="summary-title">Rolling Summary: waiting for data</h3><div class="leds"><span><span class="led" id="led-timeout"></span>Port Timeout</span><span><span class="led"></span>Logging: N/A</span></div></div>
+<div class="table-wrap"><table><thead><tr><th>AVG TEMP<br>°C</th><th>AVG PRESSURE<br>hPa</th><th>AVG HUMIDITY<br>%</th><th>RAINFALL<br>(cum)</th><th>AVG WIND<br>SPEED 1</th><th>AVG WIND<br>DIR 1</th><th>WIND<br>GUST 1</th><th>AVG WIND<br>SPEED 2</th><th>AVG WIND<br>DIR 2</th><th>WIND<br>GUST 2</th></tr></thead><tbody><tr id="summary-row"><td colspan="10">--</td></tr></tbody></table></div>
+</section>
+<div id="notice" class="message">Waiting for SharedInputModel...</div>
+</main>
+<main id="wave" class="page" hidden>
+<div class="status"><span id="wave-status">Wave source: N/A</span><span>Age: <strong id="wave-age">N/A</strong></span><span>Updated: <strong id="wave-updated">N/A</strong></span></div>
+<section class="wt-panel"><h2>SEA STATE</h2><div class="sub" id="sea-state">No wave record available</div><div class="kpis primary"><div class="card"><div class="label">Significant Wave Height (Hs)</div><div class="value" id="wave-hs">N/A</div></div><div class="card"><div class="label">Maximum Wave Height (Hmax)</div><div class="value" id="wave-hmax">N/A</div></div></div></section>
+<div class="wave-layout">
+<section class="wt-panel"><h2>WAVE HEIGHT AND DIRECTION (FROM)</h2><div class="rose" id="wave-rose"></div><div class="caption" id="wave-rose-note"></div></section>
+<section class="wt-panel"><h2>CURRENT SPEED AND DIRECTION (TOWARDS)</h2><div class="rose" id="current-rose"></div><div class="caption" id="current-rose-note"></div><div id="current-parameters" class="current-rows"></div></section>
+</div>
+<section class="wt-panel"><h2>WAVE PARAMETERS</h2><div id="wave-parameters" class="kpis secondary"></div></section>
+<section class="wt-panel"><h2>WAVE TRENDS</h2><div id="wave-trends"></div></section>
+</main>
+<main id="tide" class="page" hidden>
+<div class="status"><span id="tide-status">Tide source: N/A</span><span>Age: <strong id="tide-age">N/A</strong></span><span>Updated: <strong id="tide-updated">N/A</strong></span></div>
+<div class="tide-layout">
+<section class="wt-panel"><h2 id="tide-title">TIDE DATA</h2><table class="tide-table"><thead><tr><th>Parameter</th><th>Value</th><th>Unit</th></tr></thead><tbody id="tide-rows"></tbody></table></section>
+<section class="wt-panel tide-gauges"><div><h2>WATER LEVEL / CHART DATUM</h2><div id="tide-level"></div></div><div><h2>TEMPERATURE</h2><div id="tide-temp"></div><div class="readout" id="tide-temp-value">--</div></div><div><h2>CONDUCTIVITY</h2><div id="tide-cond"></div><div class="readout" id="tide-cond-value">--</div></div></section>
+</div>
+</main>
+<main id="current" class="page" hidden>
+<div class="status"><span id="current-status">Current source: N/A</span><span>Age: <strong id="current-age">N/A</strong></span><span>Updated: <strong id="current-updated">N/A</strong></span><span>Water Temperature: <strong id="current-temp">N/A</strong></span></div>
+<div id="current-error" class="message error"></div>
+<div class="cur-layout">
+<section class="panel"><h2>SPEED AND DIRECTION HISTORY</h2><div id="current-trends"></div></section>
+<section class="panel"><h2>CURRENT (TOWARDS)</h2><div id="current-roses"></div></section>
+<section class="panel"><h2>CURRENT PROFILE</h2><table><thead><tr><th>Water Depth</th><th>Current Speed</th><th>Current Dir (to)</th></tr></thead><tbody id="current-rows"><tr><td colspan="3">--</td></tr></tbody></table><div id="current-footer" class="sub">Current Profile: no record</div></section>
+<section class="panel"><h2>DEPTH PROFILE</h2><div id="current-profile"></div></section>
+</div>
+</main>
+<main id="motion" class="page" hidden>
+<div class="status"><span id="motion-status">Motion source: N/A</span><span>Age: <strong id="motion-age">N/A</strong></span><span>Updated: <strong id="motion-updated">N/A</strong></span></div>
+<div id="motion-error" class="message error"></div>
+<div class="mo-layout">
+<div class="mo-col">
+<section class="panel"><h2>PITCH AND ROLL</h2><div id="motion-trend-incl"></div></section>
+<section class="panel"><h2>HEAVE</h2><div class="leds"><span><span class="led" id="motion-settled-led"></span>Sensor Settled: <strong id="motion-settled">N/A</strong></span></div><div id="motion-trend-heave"></div></section>
+<div class="mo-stats">
+<section class="panel"><h2>CURRENT WINDOW</h2><table><thead><tr><th></th><th>AVG</th><th>MIN</th><th>MAX</th></tr></thead><tbody id="motion-window-rows"></tbody></table></section>
+<section class="panel"><h2>LAST MINUTE SUMMARY</h2><table><thead><tr><th></th><th>AVG</th><th>MIN</th><th>MAX</th></tr></thead><tbody id="motion-last-rows"></tbody></table></section>
+</div>
+</div>
+<div class="mo-col">
+<section class="panel"><h2>INCLINATION</h2><div class="mo-dials"><div><div class="mo-name">Pitch</div><div class="mo-read" id="motion-pitch">N/A</div><div id="motion-dial-pitch"></div></div><div><div class="mo-name">Roll</div><div class="mo-read" id="motion-roll">N/A</div><div id="motion-dial-roll"></div></div></div></section>
+<section class="panel"><h2>HEAVE AT SENSOR</h2><div id="motion-tank"></div><div class="mo-name">Heave (at sensor)</div><div class="mo-read" id="motion-heave">N/A</div><div class="leds"><span><span class="led" id="motion-logging-led"></span>Logging Enabled: <strong id="motion-logging">N/A</strong></span></div></section>
+<section class="panel"><h2 id="motion-cap437">CAP 437: N/A</h2><table class="mo-cap"><thead><tr><th>ROLL PORT</th><th>ROLL STBD</th><th>PITCH UP</th><th>PITCH DOWN</th><th>HEAVE</th></tr></thead><tbody id="motion-cap437-rows"></tbody></table></section>
+</div>
+</div>
+</main>
+<script>
+const history=[];
+const RAMP=[[0,[118,146,49]],[0.3,[118,146,49]],[0.5,[250,171,24]],[0.67,[229,96,31]],[0.83,[226,24,54]],[1,[226,24,54]]];
+function text(id, html){const el=document.getElementById(id);if(el)el.innerHTML=html;}
+function mark(id, cls){const el=document.getElementById(id);if(el)el.className=cls;}
+function fmt(n,d=1){return n===null||n===undefined?'--':Number(n).toFixed(d);}
+function escapeHtml(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);}
+function setPage(name){
+  document.querySelectorAll('.page').forEach(p=>{p.hidden=p.id!==name;});
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===name));
+}
+document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>setPage(b.dataset.page)));
+function clamp(v,lo,hi){return Math.min(Math.max(v,lo),hi);}
+function pt(cx,cy,r,deg){const rad=(deg-90)*Math.PI/180;return [cx+r*Math.cos(rad),cy+r*Math.sin(rad)];}
+function p2(p){return p[0].toFixed(1)+','+p[1].toFixed(1);}
+function line(a,b,color,width){return `<line x1="${a[0].toFixed(1)}" y1="${a[1].toFixed(1)}" x2="${b[0].toFixed(1)}" y2="${b[1].toFixed(1)}" stroke="${color}" stroke-width="${width}"/>`;}
+function label(p,txt,size,color,bold){return `<text x="${p[0].toFixed(1)}" y="${p[1].toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="${size}"${bold?' font-weight="bold"':''} fill="${color}">${txt}</text>`;}
+function face(cx,cy,r){
+  return `<defs><radialGradient id="f${r}"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFFFFF"/></radialGradient></defs>`+
+    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#f${r})" stroke="#8C8F93" stroke-width="2"/>`;
+}
+function needle(cx,cy,deg,len,width,color,tail){
+  const pts=[pt(cx,cy,len,deg),pt(cx,cy,width,deg+90),pt(cx,cy,tail,deg+180),pt(cx,cy,width,deg-90)];
+  return `<polygon points="${pts.map(p2).join(' ')}" fill="${color}"/>`;
+}
+function compass(dir,fresh){
+  const c=150,r=135;
+  let s='<svg viewBox="0 0 300 300">'+face(c,c,r);
+  for(let a=0;a<360;a+=5){
+    const major=a%45===0,len=major?12:a%15===0?7:3;
+    s+=line(pt(c,c,r,a),pt(c,c,r-len,a),major?'#0B2D71':'#6B6D6F',major?2:1);
+  }
+  ['N','NE','E','SE','S','SW','W','NW'].forEach((l,i)=>{s+=label(pt(c,c,r-28,i*45),l,14,l==='N'?'#E21836':'#0B2D71',true);});
+  s+='<path d="M150 108 C173 128 173 192 166 192 L134 192 C127 192 127 128 150 108 Z" fill="rgba(0,102,178,.10)" stroke="#8C8F93"/>';
+  if(Number.isFinite(dir))s+=needle(c,c,dir,r-30,5,fresh?'#769231':'#FAAB18',74);
+  return s+`<circle cx="${c}" cy="${c}" r="7" fill="#6B6D6F"/></svg>`;
+}
+function ramp(t){
+  for(let i=1;i<RAMP.length;i++){
+    const [t0,c0]=RAMP[i-1],[t1,c1]=RAMP[i];
+    if(t<=t1){const k=t1===t0?0:(t-t0)/(t1-t0);return `rgb(${c0.map((v,j)=>Math.round(v+(c1[j]-v)*k)).join(',')})`;}
+  }
+  return 'rgb(226,24,54)';
+}
+function speedDial(speed,gust,fresh,max=30){
+  const c=150,r=120,angle=v=>-120+240*clamp(v/max,0,1);
+  let s='<svg viewBox="0 0 300 235">';
+  for(let i=0;i<60;i++){
+    const a=pt(c,c,r,-120+4*i),b=pt(c,c,r,-116+4*i);
+    s+=`<path d="M${p2(a)} A${r} ${r} 0 0 1 ${p2(b)}" fill="none" stroke="${ramp((i+0.5)/60)}" stroke-width="9"/>`;
+  }
+  for(let v=0;v<=max;v+=5){
+    s+=line(pt(c,c,r-10,angle(v)),pt(c,c,r-20,angle(v)),'#0B2D71',2);
+    s+=label(pt(c,c,r-34,angle(v)),v,12,'#6B6D6F',false);
+  }
+  s+=label([150,188],'kts',12,'#6B6D6F',false);
+  if(Number.isFinite(gust))s+=needle(c,c,angle(gust),r-14,3,fresh?'#E21836':'#FAAB18',0);
+  if(Number.isFinite(speed))s+=needle(c,c,angle(speed),r-14,4,fresh?'#0066B2':'#FAAB18',0);
+  return s+`<circle cx="${c}" cy="${c}" r="6" fill="#6B6D6F"/></svg>`;
+}
+function baroDial(p,fresh,min=900,max=1040){
+  const c=150,r=130,angle=v=>-135+270*clamp((v-min)/(max-min),0,1);
+  let s='<svg viewBox="0 0 300 300">'+face(c,c,r);
+  for(let v=min;v<=max;v+=2){
+    const major=v%10===0;
+    s+=line(pt(c,c,r-4,angle(v)),pt(c,c,major?r-15:r-9,angle(v)),major?'#0B2D71':'#6B6D6F',major?2:1);
+    if(v%20===0)s+=label(pt(c,c,r-32,angle(v)),v,12,'#0B2D71',false);
+  }
+  if(Number.isFinite(p))s+=needle(c,c,angle(p),r-20,4,fresh?'#E5601F':'#FAAB18',14);
+  return s+`<circle cx="${c}" cy="${c}" r="7" fill="#6B6D6F"/></svg>`;
+}
+function vscale(value,min,max,step,top,bottom,bulb){
+  const yTop=25,yBot=bulb?215:245,id='g'+top.slice(1)+bottom.slice(1);
+  const y=v=>yBot-(clamp(v,min,max)-min)/(max-min)*(yBot-yTop);
+  let s=`<svg viewBox="0 0 150 ${bulb?270:265}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs>`;
+  s+=`<rect x="65" y="10" width="20" height="${bulb?225:250}" rx="10" fill="#FFFFFF" stroke="#8C8F93" stroke-width="2"/>`;
+  if(bulb)s+='<circle cx="75" cy="245" r="20" fill="#FFFFFF" stroke="#8C8F93" stroke-width="2"/>';
+  for(let v=min;v<=max;v+=step){
+    s+=line([54,y(v)],[62,y(v)],'#6B6D6F',1);
+    s+=`<text x="50" y="${y(v).toFixed(1)}" text-anchor="end" dominant-baseline="central" font-size="11" fill="#6B6D6F">${v}</text>`;
+  }
+  if(Number.isFinite(value)){
+    const yv=y(value),end=bulb?245:yBot;
+    s+=`<rect x="70" y="${yv.toFixed(1)}" width="10" height="${(end-yv).toFixed(1)}" rx="5" fill="url(#${id})"/>`;
+  }
+  if(bulb)s+=`<circle cx="75" cy="245" r="15" fill="${bottom}"/>`;
+  return s+'</svg>';
+}
+function render(state){
+  const w=state.weather||{};
+  const fresh=state.data_age_seconds!==null&&state.data_age_seconds<=10;
+  const stale=fresh?'':' stale';
+  text('connection',`<span class="dot${state.connection_status==='connected'?'':' bad'}">●</span> ${escapeHtml(state.connection_status)}`);
+  text('age',state.data_age_seconds===null?'N/A':`${Math.floor(state.data_age_seconds)} s`);
+  text('updated',state.last_update_time||'N/A');
+  [1,2].forEach(i=>{
+    const dir=w['wind_direction_'+i],speed=w['wind_speed_'+i],gust=w['wind_gust_'+i];
+    text('compass'+i,compass(dir,fresh));
+    text('direction'+i,Number.isFinite(dir)?fmt(dir,0)+'°':'--');
+    text('dial'+i,speedDial(speed,gust,fresh));
+    text('wind'+i,'Speed '+fmt(speed)+' kts');
+    text('gust'+i,'Gust '+fmt(gust)+' kts');
+    mark('direction'+i,'readout'+stale);
+    mark('wind'+i,'speed'+stale);
+    mark('gust'+i,'gust'+stale);
+  });
+  text('baro',baroDial(w.pressure,fresh));
+  text('pressure',w.pressure==null?'--':fmt(w.pressure)+' hPa');
+  text('thermo',vscale(w.temperature,0,50,10,'#E5601F','#E21836',true));
+  text('temperature',w.temperature==null?'--':fmt(w.temperature)+' °C');
+  text('humid',vscale(w.humidity,0,100,20,'#009DD9','#0066B2',false));
+  text('humidity',w.humidity==null?'--':fmt(w.humidity)+' %');
+  ['pressure','temperature','humidity'].forEach(id=>mark(id,'readout'+stale));
+  document.getElementById('led-timeout').style.background=fresh?'#DBDCDD':'#E21836';
+  text('notice',state.weather?'Live values are read from the shared acquisition snapshot.':'No valid weather snapshot is available.');
+}
+function finite(values){return values.filter(Number.isFinite);}
+function mean(values){const v=finite(values);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null;}
+function maxOf(values){const v=finite(values);return v.length?Math.max(...v):null;}
+function dirMean(values){
+  const v=finite(values);
+  if(!v.length)return null;
+  const sin=v.reduce((a,d)=>a+Math.sin(d*Math.PI/180),0),cos=v.reduce((a,d)=>a+Math.cos(d*Math.PI/180),0);
+  return (Math.atan2(sin,cos)*180/Math.PI+360)%360;
+}
+function summarize(weather){
+  if(!weather)return;
+  const last=history[history.length-1];
+  if(!last||last.observed_time!==weather.observed_time){history.push(weather);if(history.length>360)history.shift();}
+  const col=key=>history.map(h=>h[key]);
+  const cells=[mean(col('temperature')),mean(col('pressure')),mean(col('humidity')),weather.rainfall,
+    mean(col('wind_speed_1')),dirMean(col('wind_direction_1')),maxOf(col('wind_gust_1')),
+    mean(col('wind_speed_2')),dirMean(col('wind_direction_2')),maxOf(col('wind_gust_2'))];
+  text('summary-row',cells.map(v=>`<td>${fmt(v)}</td>`).join(''));
+  text('summary-title',`Rolling Summary (${history.length} samples) at ${weather.observed_time}`);
+}
+function renderWave(state){}
+function renderCurrent(state){}
+function renderMotion(state){}
+async function refresh(){
+  try{
+    const response=await fetch('/api/state',{cache:'no-store'});
+    if(!response.ok)throw new Error('HTTP '+response.status);
+    const state=await response.json();
+    render(state);
+    summarize(state.weather);
+    renderWave(state);
+    renderCurrent(state);
+    renderMotion(state);
+  }catch(error){
+    text('notice','<span class="error">Dashboard connection unavailable.</span>');
+  }
+}
+refresh(); setInterval(refresh, 1000);
+</script>
 </body>
 </html>
 """
