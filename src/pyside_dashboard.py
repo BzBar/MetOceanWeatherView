@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFr
 
 from acquisition_runtime import AcquisitionRuntime
 from config import PROJECT_ROOT, ConfigurationError, load_settings
+from current_widgets import (LEVEL_COLORS, LEVELS, CurrentProfileWidget, CurrentRoseWidget, CurrentTrendWidget,
+                             depth_axis_max, history_series, speed_axis_max)
 from met_widgets import (IndicatorLight, PressureDialWidget, VerticalScaleWidget, WindCompassWidget,
                          WindSpeedDialWidget, _begin, _point)
 from pyside_widgets import MARINE_BORDER, NeedleGaugeWidget, ScaledThermometerWidget, WaterLevelGaugeWidget
@@ -732,9 +734,112 @@ class TidePage(QWidget):
             gauge.set_value(value, display_unit(record, name) if name else None, fresh)
 
 
-class CurrentPage(_StubPage):
+class CurrentPage(QWidget):
+    """ADCP / Current profile in the legacy Current Data layout"""
+
     def __init__(self):
-        super().__init__("Current")
+        super().__init__()
+        layout = _scroll_page(self, 9)
+        self._status = QLabel("Waiting for Current source")
+        self._status.setObjectName("panelSubtitle")
+        self._status.setAlignment(Qt.AlignCenter)
+        self._status.setWordWrap(True)
+        layout.addWidget(self._status)
+        self._error = QLabel()
+        self._error.setObjectName("waveUnavailable")
+        self._error.setAlignment(Qt.AlignCenter)
+        self._error.setWordWrap(True)
+        self._error.hide()
+        layout.addWidget(self._error)
+        self._grid = QGridLayout()
+        self._grid.setHorizontalSpacing(12)
+        self._grid.setVerticalSpacing(10)
+
+        trend_panel, trend_layout = _titled_panel("SPEED AND DIRECTION HISTORY")
+        self._trends = [CurrentTrendWidget(level) for level in LEVELS]
+        rose_panel, rose_layout = _titled_panel("CURRENT (TOWARDS)")
+        self._roses = [CurrentRoseWidget(level) for level in LEVELS]
+        for trend, rose in zip(self._trends, self._roses):
+            trend_layout.addWidget(trend, 1)
+            rose_layout.addWidget(rose, 1)
+
+        table_panel, table_layout = _titled_panel("CURRENT PROFILE")
+        self._table = QTableWidget(0, 3)
+        self._table.setHorizontalHeaderLabels(["Water Depth", "Current Speed", "Current Dir (to)"])
+        self._table.verticalHeader().setVisible(False)
+        self._table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self._table.setSelectionMode(QAbstractItemView.NoSelection)
+        self._table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self._table.setMinimumHeight(320)
+        table_layout.addWidget(self._table)
+        self._footer = QLabel("Current Profile: no record")
+        self._footer.setAlignment(Qt.AlignCenter)
+        table_layout.addWidget(self._footer)
+
+        profile_panel, profile_layout = _titled_panel("DEPTH PROFILE")
+        self._profile = CurrentProfileWidget()
+        profile_layout.addWidget(self._profile)
+
+        self._panels = [trend_panel, rose_panel, table_panel, profile_panel]
+        layout.addLayout(self._grid, 1)
+        self._resize_layouts(self.width())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._resize_layouts(event.size().width())
+
+    def _resize_layouts(self, width: int) -> None:
+        _place_grid(self._grid, self._panels, 4 if width >= 1200 else 2 if width >= 700 else 1)
+
+    def _set_error(self, message) -> None:
+        self._error.setText(f"Last frame problem: {message}")
+        self._error.setVisible(bool(message))
+
+    def _clear(self) -> None:
+        for trend, rose in zip(self._trends, self._roses):
+            trend.set_data([], None)
+            rose.set_vector(None, None)
+        self._profile.set_profile([], 10.0)
+        self._table.setRowCount(0)
+        self._footer.setText("Current Profile: no record")
+
+    def update_snapshot(self, snapshot) -> None:
+        state = snapshot.current
+        if state is None or state.latest is None:
+            self._status.setText(f"Current source: {state.status if state else 'not_started'}")
+            self._set_error(state.error if state else None)
+            self._clear()
+            return
+        record, display, received_at = state.latest.record, state.latest.display, state.latest.received_at
+        received = received_at.astimezone(timezone.utc)
+        status = f"{record.data_format.value} · source {state.status} · received {received:%H:%M:%S} UTC"
+        if record.temperature is not None:
+            status += f" · Water Temperature {record.temperature:.2f} °C"
+        self._status.setText(status)
+        self._set_error(state.error)
+
+        speeds = [b.speed_kts for b in record.bins] + [row[c] for row in state.history for c in (1, 3, 5)]
+        speed_max = speed_axis_max(speeds)
+        for level, trend, rose in zip(LEVELS, self._trends, self._roses):
+            depth = display.rose_depth.get(level)
+            trend.set_data(history_series(state.history, level), depth, speed_max)
+            vector = display.rose.get(level)
+            rose.set_vector(None if vector is None else (vector.speed, vector.direction), depth, speed_max)
+        self._profile.set_profile([(b.depth, b.speed_kts, b.dir_deg) for b in record.bins],
+                                  depth_axis_max([b.depth for b in record.bins]), speed_max)
+
+        self._table.setRowCount(len(display.grid))
+        last = len(display.grid) - 1
+        colors = {0: LEVEL_COLORS["surface"], last // 2: LEVEL_COLORS["middle"], last: LEVEL_COLORS["deepest"]}
+        for row, cells in enumerate(display.grid):
+            for column, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignCenter)
+                if row in colors:
+                    item.setForeground(QColor(colors[row]))
+                self._table.setItem(row, column, item)
+        when = record.record_time or received
+        self._footer.setText(f"Current Profile at {when:%H:%M:%S %d-%b-%Y}{'' if record.record_time else ' UTC'}")
 
 
 class MotionPage(_StubPage):
