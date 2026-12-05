@@ -9,14 +9,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFrame, QHBoxLayout, QHeaderView, QLabel,
-                               QMainWindow, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFrame, QGridLayout, QHBoxLayout,
+                               QHeaderView, QLabel, QMainWindow, QScrollArea, QSizePolicy, QTableWidget,
+                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from acquisition_runtime import AcquisitionRuntime
 from config import PROJECT_ROOT, ConfigurationError, load_settings
 from met_widgets import (IndicatorLight, PressureDialWidget, VerticalScaleWidget, WindCompassWidget,
-                         WindSpeedDialWidget)
+                         WindSpeedDialWidget, _begin, _point)
+from pyside_widgets import MARINE_BORDER, NeedleGaugeWidget, ScaledThermometerWidget, WaterLevelGaugeWidget
+from wave_tide import TIDE_PARAMETER_DEFINITIONS, WAVE_PARAMETER_DEFINITIONS, derive_current_vector, display_unit
 from web_dashboard import LocalWebDashboard
 
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "metrtgen2.ini"
@@ -273,15 +277,459 @@ class MeteorologyPage(QWidget):
             f"Rolling Summary ({len(h)} samples) at {last.observed_at.strftime('%H:%M:%S %d-%b-%Y')}")
 
 
-class WavePage(_StubPage):
+def _first_value(record, aliases):
+    """First alias with a non-None value -> (value, field name); (None, None) when absent."""
+    for alias in aliases:
+        value = record.value(alias)
+        if value is not None:
+            return value, alias
+    return None, None
+
+
+def _find_record_field(record, aliases):
+    names = {alias.casefold() for alias in aliases}
+    return next((f for f in record.fields if f.name.casefold() in names), None)
+
+
+def _scroll_page(page: QWidget, spacing: int) -> QVBoxLayout:
+    outer = QVBoxLayout(page)
+    outer.setContentsMargins(0, 0, 0, 0)
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.NoFrame)
+    content = QWidget()
+    layout = QVBoxLayout(content)
+    layout.setContentsMargins(12, 10, 12, 12)
+    layout.setSpacing(spacing)
+    scroll.setWidget(content)
+    outer.addWidget(scroll)
+    page._content = content
+    return layout
+
+
+HS_ALIASES, HMAX_ALIASES, TP_ALIASES = ("SigWaveHeight", "Hs"), ("MaxWaveHeight", "Hmax"), ("SpecPeakPeriod", "Tp")
+HS_COLOR, HMAX_COLOR = "#009DD9", "#FAAB18"
+
+
+class WaveMetricCard(QFrame):
+    def __init__(self, title: str, unit: str, compact: bool = False):
+        super().__init__()
+        suffix = "Compact" if compact else ""
+        self.setObjectName("waveMetricCard" + suffix)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(11, 8, 11, 8)
+        self.title = QLabel(title.upper())
+        self.title.setWordWrap(True)
+        self.value = QLabel("--")
+        self.unit = QLabel(unit)
+        for label, name in ((self.title, "waveMetricTitle"), (self.value, "waveMetricValue"),
+                            (self.unit, "waveMetricUnit")):
+            label.setObjectName(name + suffix)
+            layout.addWidget(label)
+
+    def set_value(self, value: Optional[float], unit: Optional[str]) -> None:
+        self.value.setText("N/A" if value is None else f"{value:.3f}".rstrip("0").rstrip("."))
+        self.unit.setText(unit or "source unit unavailable")
+
+
+class DirectionalRoseWidget(QWidget):
+    """Wave mode: latest (PeakDirection, Hs, Hmax), direction FROM. Current mode: (direction, kts, None), TOWARDS."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("directionalRose")
+        self.setMinimumHeight(180)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.mode = "wave"
+        self.samples: list = []
+        self.unit = ""
+        self._scale_max = 1.0
+
+    @staticmethod
+    def _nice_ceiling(value: float) -> float:
+        if value <= 0:
+            return 1.0
+        base = 10 ** math.floor(math.log10(value))
+        return next(m * base for m in (1, 2, 2.5, 5, 10) if m * base >= value)
+
+    def set_wave_records(self, records) -> None:
+        self.mode = "wave"
+        self.samples = [(r.value("PeakDirection"), _first_value(r, HS_ALIASES)[0], _first_value(r, HMAX_ALIASES)[0])
+                        for r in records]
+        if records:
+            self.unit = display_unit(records[-1], _first_value(records[-1], HS_ALIASES)[1] or "SigWaveHeight") or ""
+        heights = [v for s in self.samples for v in s[1:] if v is not None]
+        self._scale_max = self._nice_ceiling(max(heights, default=0.0))
+        self.update()
+
+    def set_current_records(self, records) -> None:
+        self.mode = "current"
+        self.samples = []
+        for record in records:
+            vector = derive_current_vector(record)
+            self.samples.append((None, None, None) if vector is None else
+                                (vector["direction"], vector["speed"], None))
+        self.unit = "kts"
+        self._scale_max = self._nice_ceiling(max((s[1] for s in self.samples if s[1] is not None), default=0.0))
+        self.update()
+
+    def _text(self, name: str, value: Optional[float], unit: str) -> str:
+        return f"{name}  N/A" if value is None else f"{name}  {value:.3f} {unit}"
+
+    def paintEvent(self, event) -> None:
+        painter = _begin(self)
+        w, h = self.width(), self.height()
+        center = QPointF(w / 2, h / 2)
+        radius = max(18.0, min(w, h) * 0.30)
+        # Only the latest sample is drawn (mimics LabVIEW sub_DrawWaveVector).
+        latest = self.samples[-1] if self.samples else (None, None, None)
+        direction, first, second = latest
+        if direction is None or first is None:
+            if self.mode == "current":
+                self._center_text(painter, "CURRENT VECTOR N/A\nSpeed/direction fields absent", 13)
+            elif first is not None or second is not None:
+                self._bars(painter, center, radius, first, second)
+            else:
+                self._center_text(painter, "No Wave height or direction available", 13)
+            painter.end()
+            return
+        painter.setPen(QPen(QColor(MARINE_BORDER), 1))
+        painter.setBrush(Qt.NoBrush)
+        for ring in (1.0, 0.66, 0.33):
+            painter.drawEllipse(center, radius * ring, radius * ring)
+        for degree in range(0, 360, 45):
+            painter.drawLine(center, _point(center, math.radians(degree - 90), radius))
+        painter.setPen(QColor(MUTED))
+        painter.setFont(QFont("Segoe UI", 8))
+        for index, name in enumerate(("N", "NE", "E", "SE", "S", "SW", "W", "NW")):
+            p = _point(center, math.radians(index * 45 - 90), radius + 17)
+            painter.drawText(QRectF(p.x() - 14, p.y() - 8, 28, 16), Qt.AlignCenter, name)
+        for ring in (0.33, 0.66, 1.0):
+            painter.drawText(QPointF(center.x() + 3, center.y() - radius * ring - 2),
+                             f"{self._scale_max * ring:.2f}")
+        if self.mode == "wave":
+            # Hmax first so the shorter Hs wedge stays visible on top.
+            for value, color, offset in ((second, HMAX_COLOR, 2), (first, HS_COLOR, -2)):
+                if value is not None:
+                    self._wedge(painter, center, radius, direction + offset, value, color)
+            heading = f"From {direction:.1f}°"
+            keys = ((HS_COLOR, self._text("Hs", first, self.unit)), (HMAX_COLOR, self._text("Hmax", second, self.unit)))
+        else:
+            self._arrow(painter, center, radius * min(1.0, max(0.0, first / self._scale_max)), direction)
+            heading = f"Towards {direction:.1f}°"
+            keys = ((HS_COLOR, self._text("Speed", first, "kts")),)
+        painter.setFont(QFont("Segoe UI", 9))
+        painter.setPen(QColor(NAVY))
+        painter.drawText(QPointF(10, 18), heading)
+        y = 34
+        for color, text in keys:
+            painter.fillRect(QRectF(10, y - 9, 12, 10), QColor(color))
+            painter.setPen(QColor(NAVY))
+            painter.drawText(QPointF(28, y), text)
+            y += 16
+        painter.setPen(QColor(MUTED))
+        painter.drawText(QPointF(10, y), f"Ring scale 0 - {self._scale_max:g}")
+        painter.end()
+
+    def _center_text(self, painter: QPainter, text: str, size: int) -> None:
+        painter.setPen(QColor(MUTED))
+        painter.setFont(QFont("Segoe UI", size, QFont.DemiBold))
+        painter.drawText(self.rect(), Qt.AlignCenter, text)
+
+    def _wedge(self, painter, center, radius, direction, value, color) -> None:
+        length = radius * min(1.0, max(0.0, value / self._scale_max))
+        path = QPainterPath(center)
+        path.lineTo(_point(center, math.radians(direction - 5 - 90), length))
+        path.lineTo(_point(center, math.radians(direction + 5 - 90), length))
+        path.closeSubpath()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawPath(path)
+
+    def _arrow(self, painter, center, end_radius, direction) -> None:
+        angle = math.radians(direction - 90)
+        tip = _point(center, angle, end_radius)
+        painter.setPen(QPen(QColor(HS_COLOR), 5, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(center, tip)
+        head = min(16.0, max(8.0, 0.22 * end_radius))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(HS_COLOR))
+        painter.drawPolygon(QPolygonF([tip, _point(tip, angle + math.radians(150), head),
+                                       _point(tip, angle - math.radians(150), head)]))
+
+    def _bars(self, painter, center, radius, hs, hmax) -> None:
+        width = radius * 1.25
+        top = max(v for v in (hs, hmax) if v is not None)
+        left = center.x() - width / 2
+        painter.setFont(QFont("Segoe UI", 11, QFont.DemiBold))
+        for name, value, color, y in (("Hs", hs, HS_COLOR, center.y() - 27), ("Hmax", hmax, HMAX_COLOR, center.y() + 22)):
+            painter.setPen(QColor(color))
+            painter.drawText(QPointF(left, y - 6), self._text(name, value, self.unit))
+            if value is not None and top > 0:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(color))
+                painter.drawRoundedRect(QRectF(left, y, width * max(0.0, value) / top, 9), 4.5, 4.5)
+        painter.setPen(QColor(MUTED))
+        painter.drawText(QRectF(0, center.y() + 44, self.width(), 20), Qt.AlignCenter, "NO WAVE DIRECTION FROM SOURCE")
+
+
+class WaveTrendWidget(QWidget):
+    SERIES = (("Significant Wave Height (Hs)", HS_ALIASES, HS_COLOR),
+              ("Maximum Wave Height (Hmax)", HMAX_ALIASES, HMAX_COLOR),
+              ("Spectral Peak Period (Tp)", TP_ALIASES, GREEN))
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setMinimumHeight(330)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.MinimumExpanding)
+        self.records: list = []
+
+    def set_records(self, records) -> None:
+        self.records = list(records)[-HISTORY_LIMIT:]
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = _begin(self)
+        w, row_h = self.width(), self.height() // 3
+        for index, (label, aliases, color) in enumerate(self.SERIES):
+            top = index * row_h
+            points = []
+            unit = ""
+            for record in self.records:
+                value, name = _first_value(record, aliases)
+                if value is not None:
+                    points.append((record.received_at.timestamp(), value))
+                    unit = display_unit(record, name) or ""
+            painter.setPen(QColor(NAVY))
+            painter.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
+            painter.drawText(QPointF(70, top + 15), f"{label}  {unit}")
+            if len(points) < 2:
+                painter.setPen(QColor(MUTED))
+                painter.drawText(QPointF(70, top + 40), "Waiting for samples")
+                continue
+            plot = QRectF(70, top + 24, w - 14 - 70, row_h - 22 - 24)
+            t0, t1 = points[0][0], points[-1][0]
+            low, high = min(p[1] for p in points), max(p[1] for p in points)
+            if high == low:
+                low, high = low - 0.5, high + 0.5
+            painter.setFont(QFont("Segoe UI", 8))
+            for fraction in (0.0, 0.5, 1.0):
+                y = plot.bottom() - fraction * plot.height()
+                painter.setPen(QPen(QColor("#DBDCDD"), 1, Qt.DashLine))
+                painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
+                painter.setPen(QColor(MUTED))
+                painter.drawText(QRectF(0, y - 8, 64, 16), Qt.AlignRight | Qt.AlignVCenter,
+                                 f"{low + fraction * (high - low):.2f}")
+            painter.setPen(QPen(QColor("#DBDCDD"), 1))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(plot)
+            painter.setPen(QColor(MUTED))
+            for fraction, align in ((0.0, Qt.AlignLeft), (0.5, Qt.AlignHCenter), (1.0, Qt.AlignRight)):
+                stamp = datetime.fromtimestamp(t0 + fraction * (t1 - t0), timezone.utc)
+                x = plot.left() + fraction * plot.width()
+                painter.drawText(QRectF(x - 60 * (fraction * 2), plot.bottom() + 2, 120, 16), align,
+                                 stamp.strftime("%H:%M:%S"))
+            span = (t1 - t0) or 1.0
+            polyline = QPolygonF([QPointF(plot.left() + (t - t0) / span * plot.width(),
+                                          plot.bottom() - (v - low) / (high - low) * plot.height())
+                                  for t, v in points])
+            painter.setPen(QPen(QColor(color), 2))
+            painter.drawPolyline(polyline)
+        painter.end()
+
+
+class WavePage(QWidget):
+    """Experimental fixture-backed Wave view; values retain source units"""
+
     def __init__(self):
-        super().__init__("Wave")
+        super().__init__()
+        layout = _scroll_page(self, 9)
+        panel, panel_layout = _titled_panel("SEA STATE")
+        self._state = QLabel("Waiting for wave record")
+        self._state.setObjectName("panelSubtitle")
+        self._state.setWordWrap(True)
+        self._state.setAlignment(Qt.AlignCenter)
+        panel_layout.addWidget(self._state)
+        self._metric_grid = QGridLayout()
+        self._metric_grid.setHorizontalSpacing(10)
+        self._metric_grid.setVerticalSpacing(8)
+        self._cards = {"Hs": WaveMetricCard("Significant Wave Height (Hs)", "source value"),
+                       "Hmax": WaveMetricCard("Maximum Wave Height (Hmax)", "source value")}
+        panel_layout.addLayout(self._metric_grid)
+        layout.addWidget(panel)
+
+        self._plot_grid = QGridLayout()
+        self._plot_grid.setHorizontalSpacing(12)
+        self._plot_grid.setVerticalSpacing(10)
+        wave_panel, wave_layout = _titled_panel("WAVE HEIGHT AND DIRECTION (FROM)")
+        self._wave_rose = DirectionalRoseWidget()
+        wave_layout.addWidget(self._wave_rose, 1)
+        current_panel, current_layout = _titled_panel("CURRENT SPEED AND DIRECTION (TOWARDS)")
+        self._current_rose = DirectionalRoseWidget()
+        self._current_rose.mode = "current"
+        self._current_legend = QLabel("Current vector unavailable")
+        self._current_legend.setObjectName("panelSubtitle")
+        self._current_legend.setWordWrap(True)
+        self._current_legend.setAlignment(Qt.AlignCenter)
+        current_layout.addWidget(self._current_rose, 1)
+        current_layout.addWidget(self._current_legend)
+        self._plot_panels = (wave_panel, current_panel)
+        layout.addLayout(self._plot_grid, 1)
+
+        self._detail_cards = {d["label"]: WaveMetricCard(d["label"], "source value", compact=True)
+                              for d in WAVE_PARAMETER_DEFINITIONS if d["aliases"] not in (HS_ALIASES, HMAX_ALIASES)}
+        self._detail_grid = QGridLayout()
+        self._detail_grid.setHorizontalSpacing(8)
+        self._detail_grid.setVerticalSpacing(6)
+        if self._detail_cards:
+            detail_panel, detail_layout = _titled_panel("WAVE PARAMETERS")
+            detail_layout.addLayout(self._detail_grid)
+            layout.addWidget(detail_panel)
+
+        trend_panel, trend_layout = _titled_panel("WAVE TRENDS")
+        self._trend = WaveTrendWidget()
+        trend_layout.addWidget(self._trend)
+        layout.addWidget(trend_panel)
+        self._resize_layouts(self.width())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._resize_layouts(event.size().width())
+
+    def _resize_layouts(self, width: int) -> None:
+        _place_grid(self._metric_grid, list(self._cards.values()), 2 if width >= 520 else 1)
+        detail = 4 if width >= 1100 else 3 if width >= 780 else 2 if width >= 480 else 1
+        _place_grid(self._detail_grid, list(self._detail_cards.values()), detail)
+        _place_grid(self._plot_grid, self._plot_panels, 2 if width >= 860 else 1)
+
+    def _set_metric(self, key: str, record, aliases) -> None:
+        value, name = _first_value(record, aliases)
+        if value is None:
+            self._cards[key].set_value(None, None)
+        else:
+            self._cards[key].set_value(value, display_unit(record, name) or "unit not established")
+
+    def update_snapshot(self, snapshot) -> None:
+        state = snapshot.wave_tide
+        record = state.latest_wave
+        if record is None:
+            self._state.setText("Waiting for wave record")
+            return
+        received = record.received_at.astimezone(timezone.utc)
+        self._state.setText(f"{record.source_format} · latest wave record at {received:%H:%M:%S} UTC · "
+                            f"source {state.status}")
+        self._set_metric("Hs", record, HS_ALIASES)
+        self._set_metric("Hmax", record, HMAX_ALIASES)
+        self._wave_rose.set_wave_records(state.wave_history)
+        # MIDAS DWR carries D/U/V on T (tide) lines; 730D on W records.
+        current_records = state.tide_history if record.source_format == "MidasDWR" else state.wave_history
+        self._current_rose.set_current_records(current_records)
+        current = current_records[-1] if current_records else None
+        vector = derive_current_vector(current) if current is not None else None
+        if vector is None:
+            self._current_legend.setText("Current vector unavailable for this source record")
+        else:
+            heading = current.value("Dir")
+            if heading is None:
+                heading = current.value("D")
+            self._current_legend.setText(
+                f"Current Speed: {vector['speed']:.3f} kts   Current Direction: {vector['direction']:.1f}°\n"
+                f"Sensor Heading: {heading:.1f}°   Mean X Velocity: {current.value('U'):.3f} m/s   "
+                f"Mean Y Velocity: {current.value('V'):.3f} m/s")
+        self._trend.set_records(state.wave_history)
+        for definition in WAVE_PARAMETER_DEFINITIONS:
+            card = self._detail_cards.get(definition["label"])
+            if card is None:
+                continue
+            field = _find_record_field(record, definition["aliases"])
+            if field is None:
+                card.set_value(None, None)
+            else:
+                card.set_value(field.value, display_unit(record, field.name) or "unit not established")
 
 
-class TidePage(_StubPage):
+class TidePage(QWidget):
     def __init__(self, sensor_depth: Optional[float]):
-        super().__init__("Tide")
+        super().__init__()
         self.sensor_depth = sensor_depth
+        layout = _scroll_page(self, 10)
+        self._status = QLabel("Waiting for tide record")
+        self._status.setObjectName("panelSubtitle")
+        self._status.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self._status)
+        self._panels = QGridLayout()
+        self._panels.setHorizontalSpacing(12)
+        self._panels.setVerticalSpacing(12)
+
+        self.table_panel, table_layout = _titled_panel("TIDE DATA")
+        self._title = self.table_panel.findChild(QLabel, "panelTitle")
+        rows = len(TIDE_PARAMETER_DEFINITIONS)
+        self._table = QTableWidget(rows, 3)
+        self._table.setHorizontalHeaderLabels(["Parameter", "Value", "Unit"])
+        self._table.verticalHeader().setVisible(False)
+        self._table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        header = self._table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self._table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._table.setMinimumHeight(44 + 31 * rows)
+        for row, definition in enumerate(TIDE_PARAMETER_DEFINITIONS):
+            self._table.setItem(row, 0, QTableWidgetItem(definition["label"]))
+        table_layout.addWidget(self._table)
+
+        self.gauge_panel, gauge_layout = _titled_panel("WATER LEVEL · TEMPERATURE · CONDUCTIVITY")
+        gauges = QHBoxLayout()
+        gauges.setSpacing(12)
+        self.water_level = WaterLevelGaugeWidget(sensor_depth)
+        self.temperature = ScaledThermometerWidget("TEMPERATURE (°C)", 0, 40, 5)
+        self.conductivity = NeedleGaugeWidget("CONDUCTIVITY (mS/cm)", "mS/cm", 0, 60, 10, 2)
+        gauges.addWidget(self.water_level, 3)
+        gauges.addWidget(self.temperature, 2)
+        gauges.addWidget(self.conductivity, 4)
+        gauge_layout.addLayout(gauges)
+        layout.addLayout(self._panels)
+        layout.addStretch()
+        self._resize_grid(self.width())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._resize_grid(event.size().width())
+
+    def _resize_grid(self, width: int) -> None:
+        while self._panels.count():
+            self._panels.takeAt(0)
+        if width >= 1250:
+            self._panels.addWidget(self.table_panel, 0, 0)
+            self._panels.addWidget(self.gauge_panel, 0, 1)
+            self._panels.setColumnStretch(0, 2)
+            self._panels.setColumnStretch(1, 5)
+        else:
+            self._panels.addWidget(self.gauge_panel, 0, 0)
+            self._panels.addWidget(self.table_panel, 1, 0)
+            self._panels.setColumnStretch(0, 1)
+            self._panels.setColumnStretch(1, 0)
+
+    def update_snapshot(self, snapshot) -> None:
+        state = snapshot.wave_tide
+        record = state.latest_tide
+        if record is None:
+            self._status.setText("Waiting for tide record")
+            return
+        self._status.setText(f"{record.source_format} · tide source {state.status}")
+        received = record.received_at.astimezone(timezone.utc)
+        self._title.setText(f"TIDE DATA AT {received:%H:%M:%S %d-%b-%Y} UTC")
+        for row, definition in enumerate(TIDE_PARAMETER_DEFINITIONS):
+            value, name = _first_value(record, definition["aliases"])
+            item = QTableWidgetItem("" if value is None else f"{value:.3f}")
+            item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self._table.setItem(row, 1, item)
+            self._table.setItem(row, 2, QTableWidgetItem("" if value is None else display_unit(record, name) or ""))
+        fresh = state.status == "connected"
+        for gauge, aliases in ((self.water_level, ("Depth", "p")), (self.temperature, ("Temperature", "T")),
+                               (self.conductivity, ("Conductivity", "C"))):
+            value, name = _first_value(record, aliases)
+            gauge.set_value(value, display_unit(record, name) if name else None, fresh)
 
 
 class CurrentPage(_StubPage):
