@@ -178,6 +178,23 @@ class LifecycleTests(RuntimeBase):
         errors = [e for e in self.events() if e.get("state") == "rtdatalogger_error"]
         self.assertEqual(errors[0]["detail"], "start: dll missing")
 
+    def test_s6_non_test_url_blocks_service_acquisition_unaffected(self):
+        rtl = {"Enabled": "1", "DllFolder": str(self.tmp / "dll"), "LoggingDir": str(self.tmp / "logs")}
+        model = self.start(self.settings(RTDataLogger=rtl, AMOL={"WebSvcURL": "https://meto-api-prod.invalid"}))
+        service = self.runtime._rtdatalogger
+        self.assertIsNotNone(service)
+        self.assertTrue(wait_until(lambda: service.state == "BLOCKED"))
+        self.assertTrue(wait_until(lambda: model.snapshot().weather is not None))
+        (blocked,) = [e for e in self.events() if e.get("state") == "rtdatalogger_blocked"]
+        self.assertIn("not the TEST host", blocked["detail"])
+        self.assertIsNone(service._adapter)  # nothing constructed
+        self.assertFalse((self.tmp / "logs").exists())
+
+    def test_rtdatalogger_disabled_or_test_mode_2_builds_no_service(self):
+        rtl = {"Enabled": "1", "DllFolder": str(self.tmp / "dll"), "LoggingDir": str(self.tmp / "logs")}
+        self.assertIsNone(AcquisitionRuntime(self.settings(RTDataLogger=rtl, AMOL={"TestMode": "2"}))._rtdatalogger)
+        self.assertIsNone(AcquisitionRuntime(self.settings(RTDataLogger={"Enabled": "0"}))._rtdatalogger)
+
     def test_unparsable_weather_still_counts_version(self):
         self.runtime = AcquisitionRuntime(self.settings())
         self.runtime._publish_weather("garbage")

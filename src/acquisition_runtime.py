@@ -9,6 +9,7 @@ from raw_log_file import RawLogFile
 from reader_factory import create_input_reader
 from rm_young_calibration import RMYoungCalibrationEngine
 from rm_young_parser import RMYoungParser
+from rtdatalogger_service import RtDataLoggerService
 from shared_model import SharedInputModel
 from wave_tide_reader import WaveTideSourceReader
 
@@ -37,8 +38,10 @@ class AcquisitionRuntime:
         self._motion_readers = self._build(
             enabled, "motion_source", self.model.set_motion_status,
             lambda s: MotionSourceReader(s, self.model, self.message_logger))
-        # T10: build RtDataLoggerService here when settings.rtdatalogger is enabled; None = no service.
-        self._rtdatalogger = None
+        self._rtdatalogger = None  # None = no service (disabled, no [AMOL], or TestMode 2)
+        if settings.rtdatalogger is not None and settings.rtdatalogger.enabled:
+            service = RtDataLoggerService(settings, self.message_logger, model=self.model)
+            self._rtdatalogger = service if service.enabled else None
 
     @staticmethod
     def _build(sensors, section: str, set_status, factory) -> list:
@@ -80,7 +83,6 @@ class AcquisitionRuntime:
 
     def _rtdatalogger_call(self, method: str, *args) -> None:
         """Guarded service call: RTDataLogger problems never reach acquisition (SPEC 2.5)."""
-        # T10: the service is wired in T10; until then (or when disabled) this is a no-op.
         service = self._rtdatalogger
         if service is None:
             return
