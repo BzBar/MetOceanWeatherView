@@ -1,21 +1,28 @@
 """PySide6 operator desktop dashboard: main window, status bar, sensor tabs, launcher (SPEC 6.A, 6.B §1.1)."""
 from __future__ import annotations
 
+import math
 import os
 import sys
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QApplication, QDockWidget, QFrame, QHBoxLayout, QLabel, QMainWindow,
-                               QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFrame, QHBoxLayout, QHeaderView, QLabel,
+                               QMainWindow, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from acquisition_runtime import AcquisitionRuntime
 from config import PROJECT_ROOT, ConfigurationError, load_settings
+from met_widgets import (IndicatorLight, PressureDialWidget, VerticalScaleWidget, WindCompassWidget,
+                         WindSpeedDialWidget)
 from web_dashboard import LocalWebDashboard
 
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "metrtgen2.ini"
+HISTORY_LIMIT = 360
+SUMMARY_HEADERS = ("AVG TEMP\n°C", "AVG PRESSURE\nhPa", "AVG HUMIDITY\n%", "RAINFALL\n(cum)", "AVG WIND\nSPEED 1",
+                   "AVG WIND\nDIR 1", "WIND\nGUST 1", "AVG WIND\nSPEED 2", "AVG WIND\nDIR 2", "WIND\nGUST 2")
 
 STYLESHEET = """
 QMainWindow, QWidget { background: #EDEDEE; color: #0B2D71; font-family: Segoe UI; }
@@ -130,10 +137,140 @@ class _StubPage(QWidget):
         pass
 
 
-class MeteorologyPage(_StubPage):
+class AnemometerPanel(QWidget):
+    def __init__(self, title: str, location: str, reference: str):
+        super().__init__()
+        panel, layout = _titled_panel(title, location)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(panel)
+        self.compass = WindCompassWidget(reference)
+        self.speed = WindSpeedDialWidget()
+        self.sensor_time = QLabel("Sensor time: --")
+        self.sensor_time.setObjectName("panelSubtitle")
+        self.sensor_time.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.compass, 3)
+        layout.addWidget(self.speed, 2)
+        layout.addWidget(self.sensor_time)
+
+    def update_weather(self, speed, direction, gust, observed_at, fresh: bool) -> None:
+        self.compass.set_value(direction, fresh)
+        self.speed.set_values(speed, gust, fresh)
+        self.sensor_time.setText(f"Sensor time: {observed_at.strftime('%H:%M:%S')}")
+
+
+class WeatherStationPanel(QWidget):
+    def __init__(self):
+        super().__init__()
+        panel, layout = _titled_panel("WEATHER STATION", "Pressure / Temperature / Humidity")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(panel)
+        self.pressure = PressureDialWidget()
+        self.temperature = VerticalScaleWidget("TEMPERATURE", "°C", 0, 50, 10, ("#E5601F", "#E21836"), bulb=True)
+        self.humidity = VerticalScaleWidget("REL. HUMIDITY", "%", 0, 100, 20, ("#009DD9", "#0066B2"), bulb=False)
+        scales = QHBoxLayout()
+        scales.addWidget(self.temperature)
+        scales.addWidget(self.humidity)
+        layout.addWidget(self.pressure, 3)
+        layout.addLayout(scales, 3)
+
+    def update_weather(self, weather, fresh: bool) -> None:
+        self.pressure.set_value(weather.pressure, fresh)
+        self.temperature.set_value(weather.temperature, fresh)
+        self.humidity.set_value(weather.humidity, fresh)
+
+
+def _mean(values):
+    values = [v for v in values if v is not None]
+    return sum(values) / len(values) if values else None
+
+
+def _circular_mean(values):
+    values = [math.radians(v) for v in values if v is not None]
+    if not values:
+        return None
+    return math.degrees(math.atan2(sum(map(math.sin, values)), sum(map(math.cos, values)))) % 360
+
+
+def _max(values):
+    values = [v for v in values if v is not None]
+    return max(values) if values else None
+
+
+class MeteorologyPage(QWidget):
     def __init__(self, settings):
-        super().__init__("Meteorology")
+        super().__init__()
         self.settings = settings
+        self.history = deque(maxlen=HISTORY_LIMIT)
+        self._last_key = None
+        self._last_version = None
+        reference = settings.wind_sensor.wind_direction_reference
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        self.starboard = AnemometerPanel("ANEMOMETER 1", settings.wind_sensor_names.wind_sensor_1_label, reference)
+        self.port = AnemometerPanel("ANEMOMETER 2", settings.wind_sensor_names.wind_sensor_2_label, reference)
+        self.weather_station = WeatherStationPanel()
+        for panel in (self.starboard, self.port, self.weather_station):
+            top.addWidget(panel, 1)
+        layout.addLayout(top, 1)
+        header = QHBoxLayout()
+        self.summary_title = QLabel("Rolling Summary: waiting for data")
+        self.summary_title.setObjectName("summaryTitle")
+        self.port_timeout = IndicatorLight("Port Timeout")
+        self.logging = IndicatorLight("Logging: N/A")
+        header.addWidget(self.summary_title)
+        header.addStretch()
+        header.addWidget(self.port_timeout)
+        header.addWidget(self.logging)
+        layout.addLayout(header)
+        self.summary = QTableWidget(1, 10)
+        self.summary.setHorizontalHeaderLabels(list(SUMMARY_HEADERS))
+        self.summary.setFixedHeight(88)
+        self.summary.verticalHeader().setVisible(False)
+        self.summary.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.summary.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        layout.addWidget(self.summary)
+
+    def update_snapshot(self, snapshot) -> None:
+        updated = snapshot.last_weather_update_utc
+        fresh = updated is not None and (datetime.now(timezone.utc) - updated).total_seconds() <= \
+            self.settings.sensor.freshness_threshold_seconds
+        self.port_timeout.set_state("#DBDCDD" if fresh else RED)
+        weather = snapshot.weather
+        if weather is None:
+            return
+        key = (weather.version, fresh)
+        if key == self._last_key:
+            return
+        self._last_key = key
+        self.starboard.update_weather(weather.wind_speed_1, weather.wind_direction_1, weather.wind_gust_1,
+                                      weather.observed_at, fresh)
+        self.port.update_weather(weather.wind_speed_2, weather.wind_direction_2, weather.wind_gust_2,
+                                 weather.observed_at, fresh)
+        self.weather_station.update_weather(weather, fresh)
+        if weather.version != self._last_version:
+            self._last_version = weather.version
+            self.history.append(weather)
+            self._update_summary()
+
+    def _update_summary(self) -> None:
+        h = self.history
+        last = h[-1]
+        values = (_mean(w.temperature for w in h), _mean(w.pressure for w in h), _mean(w.humidity for w in h),
+                  last.rainfall,
+                  _mean(w.wind_speed_1 for w in h), _circular_mean(w.wind_direction_1 for w in h),
+                  _max(w.wind_gust_1 for w in h),
+                  _mean(w.wind_speed_2 for w in h), _circular_mean(w.wind_direction_2 for w in h),
+                  _max(w.wind_gust_2 for w in h))
+        for column, value in enumerate(values):
+            item = QTableWidgetItem("--" if value is None else f"{value:.1f}")
+            item.setTextAlignment(Qt.AlignCenter)
+            self.summary.setItem(0, column, item)
+        self.summary_title.setText(
+            f"Rolling Summary ({len(h)} samples) at {last.observed_at.strftime('%H:%M:%S %d-%b-%Y')}")
 
 
 class WavePage(_StubPage):

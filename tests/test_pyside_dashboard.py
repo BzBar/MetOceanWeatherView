@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget
 
 import pyside_dashboard
 import run_dashboard
-from config import SensorConfig
+from config import SensorConfig, WindSensorConfig, WindSensorNames
 from pyside_dashboard import OperatorMainWindow, PlaceholderSensorPage, SensorTabs, StatusBar
 from shared_model import SharedInputModel
 
@@ -20,12 +20,16 @@ APP = QApplication.instance() or QApplication([])
 GREEN, AMBER, RED, GREY, NAVY = "#769231", "#FAAB18", "#E21836", "#6B6D6F", "#0B2D71"
 
 
+MET_SETTINGS = dict(sensor=SimpleNamespace(freshness_threshold_seconds=5.0), wind_sensor=WindSensorConfig(),
+                    wind_sensor_names=WindSensorNames())
+
+
 def label(color, text):
     return f'<span style="color:{color}">●</span> {text}'
 
 
 def tab_settings(*sensors, head_depth=None):
-    return SimpleNamespace(sensors=sensors, tide_wave=SimpleNamespace(head_depth=head_depth))
+    return SimpleNamespace(sensors=sensors, tide_wave=SimpleNamespace(head_depth=head_depth), **MET_SETTINGS)
 
 
 class StatusBarTest(unittest.TestCase):
@@ -127,9 +131,7 @@ class FakeWeb:
 
 
 def window_settings():
-    return SimpleNamespace(sensor=SimpleNamespace(freshness_threshold_seconds=5.0),
-                           sensors=(SensorConfig(section="Met_Source", data_format="RMYoung"),),
-                           tide_wave=SimpleNamespace(head_depth=None))
+    return tab_settings(SensorConfig(section="Met_Source", data_format="RMYoung"))
 
 
 class WindowTest(unittest.TestCase):
