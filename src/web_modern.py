@@ -58,6 +58,7 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 .s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}.s6{grid-column:span 6}
 .tile .chart{height:200px}.tile .chart.tall{height:260px}.tile .chart.xtall{height:440px}
 .tile .chart svg{width:100%;height:100%;display:block}
+.kv{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.kv td,.kv th{padding:4px 8px;text-align:right;border-bottom:1px solid var(--line)}.kv td:first-child,.kv th:first-child{text-align:left;color:var(--muted)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 #health{display:flex;gap:12px;flex:0 0 auto}
 #health .chip{flex:1;text-align:center;background:var(--panel)}
@@ -107,7 +108,10 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 <main id="current" class="pg" hidden>
 <section id="c-levels"></section><section id="c-profile"></section><section id="c-arrows"></section><section id="c-trend"></section>
 </main>
-<main id="motion" hidden></main>
+<main id="motion" class="pg" hidden>
+<section id="m-now"></section><section id="m-dials"></section><section id="m-cap"></section>
+<section id="m-trend-incl"></section><section id="m-trend-heave"></section><section id="m-stats"></section>
+</main>
 <script>
 const TABS=['overview','weather','waves','current','motion'];
 function setTheme(name){document.documentElement.dataset.theme=name;try{localStorage.setItem('theme',name);}catch(e){}}
@@ -317,7 +321,41 @@ function renderCurrent(){
   tile('c-trend',6,'CURRENT SPEED (kts) · surface / mid / deep',s,'current',ch(chart2(hr,LEVELS.map(([k,n,c],i)=>({i:[5,3,1][i],color:c,name:n})),
     {w:1800,min:0,lims:limLines(s,['CurrentSpeedLimit'])}),'tall'));
 }
-function renderAll(){renderOverview();if(tab==='weather')renderWeather();if(tab==='waves')renderWaves();if(tab==='current')renderCurrent();}
+// half-circle clinometer, +/-sc degrees; red sectors beyond +/-lim; needle coloured by limit status
+function dial(title,v,sc,lim,st){
+  const P=(r,a)=>`${(100+r*Math.sin(a*Math.PI/180)).toFixed(1)} ${(105-r*Math.cos(a*Math.PI/180)).toFixed(1)}`,A=x=>Math.max(-1,Math.min(1,x/sc))*90;
+  const arc=(r,a,b,c,w)=>`<path d="M${P(r,a)}A${r} ${r} 0 0 1 ${P(r,b)}" fill="none" stroke="${c}" stroke-width="${w}"/>`;
+  let g='<svg viewBox="0 0 200 130" preserveAspectRatio="xMidYMid meet">'+arc(80,-90,90,'var(--line)',10);
+  if(lim&&lim<sc)g+=arc(80,-90,-A(lim),'var(--red)',10)+arc(80,A(lim),90,'var(--red)',10);
+  for(let k=-2;k<=2;k++)g+=`<text x="${P(96,k*45).split(' ')[0]}" y="${+P(96,k*45).split(' ')[1]+4}" text-anchor="middle" font-size="11" fill="var(--muted)">${+(k*sc/2).toFixed(1)}</text>`;
+  if(fin(v))g+=`<g class="s-${st}"><line x1="100" y1="105" x2="${P(70,A(v)).replace(' ','" y2="')}" stroke="currentColor" stroke-width="3"/><circle cx="100" cy="105" r="5" fill="currentColor"/></g>`;
+  return g+`<text x="100" y="124" text-anchor="middle" font-size="13" fill="var(--text)">${title} ${fmt(v,2)}°</text></svg>`;
+}
+function renderMotion(){
+  const s=state||{},m=s.motion||{},lat=m.latest,cap=m.cap437,ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`;
+  const lm=k=>{const it=s.limits&&s.limits.items.find(i=>i.key===k);return it?it.limit:0;};
+  const mr=(l,k,v,u)=>`<div class="row"><span class="lbl">${l}</span><span class="big s-${stat(s,k)}">${val(v,2,u)}</span></div>`;
+  const set=!lat||lat.sensor_settled==null?['unknown','SETTLED —']:lat.sensor_settled?['green','SETTLED']:['amber','NOT SETTLED'];
+  tile('m-now',2,'TANKER MOTION',s,'motion',mr('Pitch','PitchLimit',lat&&lat.pitch,'°')+mr('Roll','RollLimit',lat&&lat.roll,'°')+mr('Heave','HeaveLimit',lat&&lat.heave,'m')+
+    `<div class="chips"><span class="chip s-${set[0]}">${set[1]}</span>${limChip(s,'PitchLimit','Pitch')}${limChip(s,'RollLimit','Roll')}${limChip(s,'HeaveLimit','Heave')}</div>`);
+  const sc=k=>lm(k)?Math.max(5,Math.ceil(lm(k)*3)):20;
+  tile('m-dials',2,'CLINOMETERS (limit sectors in red)',s,'motion',`<div class="row" style="justify-content:space-around"><div class="chart" style="width:48%">${dial('Pitch',lat&&lat.pitch,sc('PitchLimit'),lm('PitchLimit'),stat(s,'PitchLimit'))}</div>`+
+    `<div class="chart" style="width:48%">${dial('Roll',lat&&lat.roll,sc('RollLimit'),lm('RollLimit'),stat(s,'RollLimit'))}</div></div>`);
+  tile('m-cap',2,'CAP 437 MAXIMA',s,'motion',cap?`<table class="kv"><tr><td>Roll max / min</td><td>${fmt(cap.roll_max,2)} / ${fmt(cap.roll_min,2)} °</td></tr>`+
+    `<tr><td>Pitch max / min</td><td>${fmt(cap.pitch_max,2)} / ${fmt(cap.pitch_min,2)} °</td></tr><tr><td>Max heave</td><td>${fmt(cap.max_heave,2)} m</td></tr>`+
+    `<tr><td>Entries / minutes</td><td>${fin(cap.entries)?cap.entries:'—'} / ${fin(cap.minutes)?cap.minutes:'—'}</td></tr></table>`:'<div class="sub">CAP 437 —</div>');
+  const hr=((m.history)||[]).map(p=>[Date.parse(p.time)/1000,p.pitch,p.roll,p.heave]);
+  const bands=(k)=>lm(k)?[[lm(k),Infinity,'var(--red)'],[-Infinity,-lm(k),'var(--red)']]:[];
+  tile('m-trend-incl',3,'PITCH / ROLL (°) · previous 60 s · limit bands',s,'motion',ch(chart2(hr,[{i:1,color:'var(--accent)',name:'Pitch'},{i:2,color:'var(--amber)',name:'Roll'}],
+    {win:60,bands:bands('PitchLimit').concat(bands('RollLimit')),lims:limLines(s,['PitchLimit','RollLimit'])}),'tall'));
+  tile('m-trend-heave',3,'HEAVE (m) · previous 60 s · limit band',s,'motion',ch(chart2(hr,[{i:3,color:'var(--accent)',name:'Heave'}],
+    {win:60,bands:bands('HeaveLimit'),lims:limLines(s,['HeaveLimit'])}),'tall'));
+  const st=m.statistics||{},w=st.window,lmn=st.last_minute,cell=(x,k)=>x?['min','avg','max'].map(f=>`<td>${fmt(x[k+'_'+f],2)}</td>`).join(''):'<td>—</td><td>—</td><td>—</td>';
+  tile('m-stats',6,'WINDOW / LAST-MINUTE STATISTICS',s,'motion',`<table class="kv"><tr><th></th><th colspan="3">Window${w?' ('+esc(w.count)+')':''}</th><th colspan="3">Last minute${lmn?' ('+esc(lmn.count)+')':''}</th></tr>`+
+    `<tr><th></th>${'<th>min</th><th>avg</th><th>max</th>'.repeat(2)}</tr>`+
+    [['Pitch °','pitch'],['Roll °','roll'],['Heave m','heave']].map(([l,k])=>`<tr><td>${l}</td>${cell(w,k)}${cell(lmn,k)}</tr>`).join('')+'</table>');
+}
+function renderAll(){renderOverview();if(tab==='weather')renderWeather();if(tab==='waves')renderWaves();if(tab==='current')renderCurrent();if(tab==='motion')renderMotion();}
 function renderHealth(s){
   document.getElementById('health').innerHTML=Object.keys(SRC).map(k=>{
     const stale=!s.stale||s.stale[k],age=SRC[k][1](s);

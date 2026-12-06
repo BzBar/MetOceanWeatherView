@@ -404,6 +404,68 @@ class CurrentRender(unittest.TestCase):
         self.assertIn("<circle", e["c-profile"]["innerHTML"])
 
 
+MOTION_IDS = ("m-now", "m-dials", "m-cap", "m-trend-incl", "m-trend-heave", "m-stats")
+_MOTLIM = {"overall": "red", "items": [
+    {"key": "PitchLimit", "label": "Pitch", "unit": "deg", "value": 3.5, "limit": 3.0, "status": "red"},
+    {"key": "RollLimit", "label": "Roll", "unit": "deg", "value": 1.0, "limit": 3.0, "status": "green"},
+    {"key": "HeaveLimit", "label": "Heave", "unit": "m", "value": 1.7, "limit": 2.0, "status": "amber"}]}
+
+
+class MotionRender(unittest.TestCase):
+    def run_motion(self, patch=None, drop=(), motion=None):
+        real = modern_payload(_current_motion_model(), None, "", FRESHNESS)["motion"]
+        return _tab("renderMotion()", {"motion": motion or real, "limits": _MOTLIM, **(patch or {})}, drop)
+
+    def test_dom_ids(self):
+        for i in MOTION_IDS:
+            self.assertIn(f'id="{i}"', MODERN_HTML)
+
+    def test_full_render(self):
+        e = self.run_motion()
+        for i in MOTION_IDS:
+            self.assertTrue(e[i]["className"].startswith("tile s"), i)
+        now = e["m-now"]["innerHTML"]
+        self.assertIn("s-red", now); self.assertIn("s-amber", now)
+        self.assertRegex(now, r"SETTLED|NOT SETTLED")
+        self.assertIn("Pitch 3.5/3 deg", now)
+        self.assertEqual(e["m-dials"]["innerHTML"].count("<svg"), 2)
+        self.assertEqual(e["m-dials"]["innerHTML"].count('stroke="var(--red)"'), 4)  # two red sectors per dial
+        self.assertIn("CAP 437 MAXIMA", e["m-cap"]["innerHTML"])
+        self.assertIn("Roll max", e["m-cap"]["innerHTML"])
+        for i in ("m-trend-incl", "m-trend-heave"):
+            self.assertIn("<path", e[i]["innerHTML"], i)
+            self.assertIn('fill="var(--red)" opacity=".15"', e[i]["innerHTML"], i)
+        self.assertIn("Window (", e["m-stats"]["innerHTML"])
+        self.assertIn("Last minute (", e["m-stats"]["innerHTML"])
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null|Infinity")
+
+    def test_no_limits_no_bands_or_sectors(self):
+        e = self.run_motion({"limits": None})
+        self.assertNotIn("opacity", e["m-trend-incl"]["innerHTML"])
+        self.assertNotIn("var(--red)", e["m-dials"]["innerHTML"])
+
+    def test_stale_greyed(self):
+        e = self.run_motion({"stale": {**{k: False for k in FRESHNESS}, "motion": True}})
+        for i in MOTION_IDS:
+            self.assertTrue(e[i]["className"].endswith(" stale"), i)
+        self.assertIn("STALE", e["m-now"]["innerHTML"])
+
+    def test_missing_shows_dash(self):
+        e = _tab("renderMotion()", {"limits": None}, drop=("motion",))
+        self.assertIn("\u2014", e["m-now"]["innerHTML"])
+        self.assertIn("SETTLED \u2014", e["m-now"]["innerHTML"])
+        self.assertIn("CAP 437 \u2014", e["m-cap"]["innerHTML"])
+        self.assertIn("No history yet", e["m-trend-incl"]["innerHTML"])
+        self.assertIn("\u2014", e["m-stats"]["innerHTML"])
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+
+    def test_empty_history(self):
+        real = modern_payload(_current_motion_model(), None, "", FRESHNESS)["motion"]
+        e = self.run_motion(motion={**real, "history": []})
+        for i in ("m-trend-incl", "m-trend-heave"):
+            self.assertIn("No history yet", e[i]["innerHTML"], i)
+
+
 class DemoIni(unittest.TestCase):
     def test_loads_with_all_sensors(self):
         settings = load_settings(ROOT / "config" / "metrtgen2_demo.ini")
