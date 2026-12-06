@@ -164,7 +164,7 @@ def snapshot_weather():
     return modern_payload(_model(0), None, "", FRESHNESS)["weather"]
 
 
-def _overview(state_patch=None, hist=_HIST, drop=()):
+def _tab(call, state_patch=None, drop=(), **js_vars):
     state = modern_payload(_svf_model(), 4.27, "[AMOL] DEMO", FRESHNESS)
     state.update({"weather": snapshot_weather(), "limits": _LIMITS, "motion": _MOTION, "stale": {k: False for k in FRESHNESS},
                   "current": {"age_seconds": 2.0, "latest": {"rose": {"surface": {
@@ -174,11 +174,16 @@ def _overview(state_patch=None, hist=_HIST, drop=()):
     state.update(state_patch or {})
     for k in drop:
         state[k] = None
+    assigns = "".join(f"{k}={json.dumps(v)};" for k, v in js_vars.items())
     script = re.findall(r"<script>(.*?)</script>", MODERN_HTML, re.S)[0]
     out = _node_run(_OVERVIEW_STUB + script + f"""
-state={json.dumps(state)};hist={json.dumps(hist)};renderOverview();
+state={json.dumps(state)};{assigns}{call};
 console.log(JSON.stringify(els));""")
     return json.loads(out)
+
+
+def _overview(state_patch=None, hist=_HIST, drop=()):
+    return _tab("renderOverview()", state_patch, drop, hist=hist)
 
 
 class OverviewRender(unittest.TestCase):
@@ -246,6 +251,55 @@ class OverviewRender(unittest.TestCase):
     def test_light_theme_uses_variables_only(self):
         self.assertIn(':root[data-theme="light"]', MODERN_HTML)
         self.assertNotRegex(re.findall(r"<style>(.*?)</style>", MODERN_HTML, re.S)[0].split(":root[data-theme")[1], r"#0b1220")
+
+
+_HIST24 = {"window_s": 86400, "weather": [[1000.0 + 600 * i, 8.0 + i % 5, 6.0, 9.0, 7.0, (i * 25) % 360, 200.0, 1008 + i % 3, 29 + i % 2, 60 + i % 4]
+                                          for i in range(144)]}
+WEATHER_IDS = ("w-wind", "w-rose1", "w-rose2", "w-trend-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum", "w-rain")
+
+
+class WeatherRender(unittest.TestCase):
+    def run_weather(self, patch=None, hist24=_HIST24, drop=()):
+        return _tab("renderWeather()", patch, drop, hist24=hist24)
+
+    def test_dom_ids(self):
+        for i in WEATHER_IDS:
+            self.assertIn(f'id="{i}"', MODERN_HTML)
+
+    def test_full_render(self):
+        e = self.run_weather()
+        for i in WEATHER_IDS:
+            self.assertTrue(e[i]["className"].startswith("tile"), i)
+        self.assertEqual(e["w-wind"]["innerHTML"].count('class="tag">REL'), 2)
+        self.assertIn("A1 \u2212 A2", e["w-wind"]["innerHTML"])
+        self.assertIn("Wind max 28.0/35 kts", e["w-wind"]["innerHTML"])
+        self.assertIn("s-amber", e["w-wind"]["innerHTML"])
+        for i in ("w-rose1", "w-rose2"):
+            self.assertIn("REL", e[i]["innerHTML"]); self.assertIn("n=144", e[i]["innerHTML"])
+        self.assertIn("stroke-dasharray", e["w-trend-wind"]["innerHTML"])
+        for i in ("w-trend-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum"):
+            self.assertIn("<path", e[i]["innerHTML"], i)
+        self.assertIn("rapid fall", e["w-trend-pressure"]["innerHTML"])
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+
+    def test_stale_greyed(self):
+        e = self.run_weather({"stale": {**{k: False for k in FRESHNESS}, "met": True}, "data_age_seconds": 30.0})
+        for i in WEATHER_IDS:
+            self.assertEqual(e[i]["className"], e[i]["className"].split(" stale")[0] + " stale", i)
+        self.assertIn("STALE \u00b7 30 s", e["w-wind"]["innerHTML"])
+
+    def test_missing_shows_dash(self):
+        e = self.run_weather({"limits": None}, drop=("weather",))
+        for i in ("w-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum", "w-rain"):
+            self.assertIn("\u2014", e[i]["innerHTML"], i)
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+
+    def test_empty_or_missing_history(self):
+        for hist in ({"window_s": 86400, "weather": []}, None):
+            e = self.run_weather(hist24=hist)
+            for i in ("w-rose1", "w-rose2", "w-trend-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum"):
+                self.assertIn("No history yet", e[i]["innerHTML"], i)
+            self.assertNotRegex(json.dumps(e), r"NaN|undefined")
 
 
 class DemoIni(unittest.TestCase):

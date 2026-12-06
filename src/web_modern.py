@@ -34,7 +34,7 @@ main#overview:not([hidden]){display:flex;flex-direction:column;gap:12px;padding:
 #cards{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr 1fr;gap:12px;flex:0 0 auto}
 .card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;height:250px;overflow:hidden}
 .card h2{margin:0 0 8px;font-size:13px;letter-spacing:.08em;color:var(--muted);font-weight:600}
-.card.stale>*:not(h2):not(.stale-tag){opacity:.35;filter:grayscale(1)}
+.card.stale>*:not(h2):not(.stale-tag),.tile.stale>*:not(h2):not(.stale-tag){opacity:.35;filter:grayscale(1)}
 .stale-tag{position:absolute;top:8px;right:12px;font-size:12px;font-weight:700;color:var(--amber)}
 .row{display:flex;align-items:center;gap:10px;margin:6px 0}
 .big{font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.1}
@@ -51,6 +51,14 @@ main#overview:not([hidden]){display:flex;flex-direction:column;gap:12px;padding:
 .trend .chart{flex:1;min-height:0}
 .trend svg{width:100%;height:100%;display:block}
 #range-toggle{position:absolute;top:6px;right:10px;padding:2px 10px}
+.card h2 .tag,.tile h2 .tag{letter-spacing:0}
+main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;align-content:start;overflow:auto;padding:12px 20px}
+.tile{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;min-width:0;overflow:hidden}
+.tile h2{margin:0 0 8px;font-size:13px;letter-spacing:.08em;color:var(--muted);font-weight:600}
+.s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}.s6{grid-column:span 6}
+.tile .chart{height:200px}.tile .chart.tall{height:260px}
+.tile .chart svg{width:100%;height:100%;display:block}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 #health{display:flex;gap:12px;flex:0 0 auto}
 #health .chip{flex:1;text-align:center;background:var(--panel)}
 #health .chip.stale{color:var(--muted);filter:grayscale(1)}
@@ -86,7 +94,11 @@ main#overview:not([hidden]){display:flex;flex-direction:column;gap:12px;padding:
 </div>
 <div id="health"></div>
 </main>
-<main id="weather" hidden></main>
+<main id="weather" class="pg" hidden>
+<section id="w-wind"></section><section id="w-rose1"></section><section id="w-rose2"></section>
+<section id="w-trend-wind"></section><section id="w-trend-pressure"></section>
+<section id="w-trend-temp"></section><section id="w-trend-hum"></section><section id="w-rain"></section>
+</main>
 <main id="waves" hidden></main>
 <main id="current" hidden></main>
 <main id="motion" hidden></main>
@@ -97,13 +109,14 @@ function setTab(){
   const name=TABS.includes(location.hash.slice(1))?location.hash.slice(1):'overview';
   TABS.forEach(t=>{document.getElementById(t).hidden=t!==name;});
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+  tab=name;pollHist24();renderAll();
 }
 function tick(){
   const now=new Date(),p=n=>String(n).padStart(2,'0');
   document.getElementById('clock').textContent=
     `${p(now.getUTCHours())}:${p(now.getUTCMinutes())} UTC (${p(now.getHours())}:${p(now.getMinutes())} local)`;
 }
-let state=null,hist=null,range='3h';
+let state=null,hist=null,hist24=null,range='3h',tab='overview';
 const SRC={met:['Met',x=>x.data_age_seconds],wave_tide:['Wave/Tide',x=>x.wave_tide&&x.wave_tide.age_seconds],
   current:['Current',x=>x.current&&x.current.age_seconds],motion:['Motion',x=>x.motion&&x.motion.age_seconds]};
 const esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -114,9 +127,9 @@ const val=(v,d,u)=>`<span>${fmt(v,d)}</span>${u&&fin(v)?`<span class="unit">${u}
 const arrow=dir=>fin(dir)?`<svg class="arr" viewBox="-12 -12 24 24" style="transform:rotate(${dir}deg)"><path d="M0-10L6 8L0 4L-6 8Z" fill="currentColor"/></svg>`:'';
 const field=(rec,name)=>{const f=rec&&rec.fields.find(f=>f.name.toLowerCase()===name.toLowerCase());return f&&fin(f.value)?f.value:null;};
 function stat(s,key){const it=s.limits&&s.limits.items.find(i=>i.key===key);return it?it.status:'';}
-function card(id,title,s,src,body){
+function card(id,title,s,src,body,cls){
   const stale=s.stale&&s.stale[src],age=SRC[src][1](s),el=document.getElementById(id);
-  el.className='card'+(stale?' stale':'');
+  el.className=(cls||'card')+(stale?' stale':'');
   el.innerHTML=`<h2>${title}</h2>${stale?`<span class="stale-tag">${fin(age)?'STALE · '+Math.round(age)+' s':'NO DATA'}</span>`:''}${body}`;
 }
 function renderLimits(s){
@@ -129,6 +142,9 @@ function windRow(name,sub,spd,gust,dir){
   return `<div class="row">${arrow(fin(dir)?dir+180:null)}<div><div class="sub">${name} · ${sub}</div>`+
     `<div class="big">${val(spd,1,'kts')}</div><div class="sub">Gust ${val(gust,1,'kts')} · ${fmt(dir,0)}°<span class="tag">REL</span> from</div></div></div>`;
 }
+function tendText(t){
+  return t.state==='building'||!t.state?'building…':t.rapid_fall?'↓↓ rapid fall':{rising:'↑ rising',falling:'↓ falling',steady:'→ steady'}[t.state];
+}
 function renderCards(s){
   const w=s.weather||{},wt=s.wave_tide,wave=wt&&wt.latest_wave,tide=wt&&wt.latest_tide,m=s.motion||{},lat=m.latest,cap=m.cap437;
   card('card-wind','WIND',s,'met',windRow('Anemometer 1','Starboard',w.wind_speed_1,w.wind_gust_1,w.wind_direction_1)+
@@ -139,8 +155,7 @@ function renderCards(s){
     `<div class="row"><span class="lbl">Hmax</span><span class="big s-${stat(s,'HmaxLimit')}">${val(field(wave,'MaxWaveHeight'),2,'m')}</span></div>`+
     `<div class="row"><span class="lbl">Tp</span><span class="mid">${val(field(wave,'SpecPeakPeriod'),1,'s')}</span></div>`+
     `<div class="row"><span class="lbl">Peak dir</span>${arrow(fin(pk)?pk+180:null)}<span class="mid">${fmt(pk,0)}°</span><span class="sub">from</span></div>`);
-  const t=s.pressure_tendency||{state:'building'},rf=t.rapid_fall;
-  const tend=t.state==='building'||!t.state?'building…':rf?'↓↓ rapid fall':{rising:'↑ rising',falling:'↓ falling',steady:'→ steady'}[t.state];
+  const t=s.pressure_tendency||{state:'building'},rf=t.rapid_fall,tend=tendText(t);
   card('card-weather','WEATHER',s,'met',
     `<div class="row"><span class="big">${val(w.pressure,1,'hPa')}</span></div>`+
     `<div class="row"><span class="mid ${rf?'s-amber':''}">${tend}</span><span class="sub">${fin(t.delta_hpa)?fmt(t.delta_hpa,1)+' hPa / 3 h':''}</span></div>`+
@@ -184,6 +199,70 @@ function renderTrends(s,h){
   document.getElementById('trend-wind').innerHTML=chart(wind,[{i:1,color:'var(--accent)',name:'Wind'},{i:2,color:'var(--amber)',name:'Gust'}],lim('WindSpeedLimit').concat(lim('WindGustLimit')),win);
   document.getElementById('trend-sea').innerHTML=chart((h&&h.wave)||[],[{i:1,color:'var(--accent)',name:'Hs'},{i:2,color:'var(--amber)',name:'Hmax'}],lim('HsLimit').concat(lim('HmaxLimit')),win);
 }
+// rows [t,...]; series [{i,color,name,dash}]; o {w,h,min,max,win,dots,lims:[{v,color}],bands:[[lo,hi,color]]}
+function chart2(rows,series,o){
+  o=o||{};
+  const W=o.w||900,H=o.h||200,L=50,R=10,T=14,B=22,lims=o.lims||[],bands=o.bands||[];
+  const pts=rows.filter(r=>fin(r[0])),vals=pts.flatMap(r=>series.map(x=>r[x.i]).filter(fin));
+  const ext=vals.concat(lims.map(l=>l.v),bands.flatMap(b=>[b[0],b[1]]).filter(fin));
+  let lo=fin(o.min)?o.min:Math.min(...ext),hi=fin(o.max)?o.max:Math.max(...ext);
+  if(!ext.length){lo=0;hi=1;}
+  if(hi-lo<1e-6){lo-=0.5;hi+=0.5;}
+  const pad=(hi-lo)*0.08;if(!fin(o.min))lo-=pad;if(!fin(o.max))hi+=pad;
+  const t1=pts.length?pts[pts.length-1][0]:0,win=o.win||(pts.length?Math.max(t1-pts[0][0],60):60),t0=t1-win;
+  const X=t=>L+(t-t0)/win*(W-L-R),Y=v=>T+(1-(v-lo)/(hi-lo))*(H-T-B),dec=hi-lo<5?2:hi-lo<50?1:0;
+  let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
+  bands.forEach(b=>{const a=Y(Math.min(b[1],hi)),c=Y(Math.max(b[0],lo));if(c>a)g+=`<rect x="${L}" y="${a.toFixed(1)}" width="${W-L-R}" height="${(c-a).toFixed(1)}" fill="${b[2]}" opacity=".15"/>`;});
+  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)"/><text x="${L-6}" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="12" fill="var(--muted)">${v.toFixed(dec)}</text>`;}
+  for(let k=0;k<=4;k++){const t=t0+win*k/4;g+=`<text x="${X(t).toFixed(1)}" y="${H-5}" text-anchor="${k?k<4?'middle':'end':'start'}" font-size="12" fill="var(--muted)">${pts.length?new Date(t*1000).toISOString().slice(11,win<900?19:16):''}</text>`;}
+  lims.forEach(l=>{g+=`<line x1="${L}" x2="${W-R}" y1="${Y(l.v).toFixed(1)}" y2="${Y(l.v).toFixed(1)}" stroke="${l.color}" stroke-dasharray="6 4" stroke-width="1.5"/>`;});
+  series.forEach(x=>{
+    const p=pts.filter(r=>fin(r[x.i])&&r[0]>=t0);
+    if(o.dots)g+=p.map(r=>`<circle cx="${X(r[0]).toFixed(1)}" cy="${Y(r[x.i]).toFixed(1)}" r="2.5" fill="${x.color}"/>`).join('');
+    else if(p.length)g+=`<path d="${p.map((r,n)=>(n?'L':'M')+X(r[0]).toFixed(1)+' '+Y(r[x.i]).toFixed(1)).join('')}" fill="none" stroke="${x.color}" stroke-width="2"${x.dash?` stroke-dasharray="${x.dash}"`:''}/>`;
+  });
+  if(!pts.length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No history yet</text>`;
+  g+=`<text x="${L+8}" y="${T}" font-size="12">${series.map(x=>`<tspan fill="${x.color}">${x.name}</tspan>`).join(' / ')}</text>`;
+  return g+'</svg>';
+}
+// 16-sector frequency rose of directions (degrees, "from")
+function rose(dirs,color){
+  const d=dirs.filter(fin),c=new Array(16).fill(0);
+  d.forEach(v=>{c[Math.floor((((v%360)+360)%360+11.25)/22.5)%16]++;});
+  const mx=Math.max(...c,1),P=(r,a)=>`${(r*Math.sin(a*Math.PI/180)).toFixed(1)} ${(-r*Math.cos(a*Math.PI/180)).toFixed(1)}`;
+  let g='<svg viewBox="-110 -110 220 220" preserveAspectRatio="xMidYMid meet"><circle r="80" fill="none" stroke="var(--line)"/><circle r="40" fill="none" stroke="var(--line)"/>';
+  c.forEach((n,i)=>{if(!n)return;const r=80*n/mx,a=i*22.5;g+=`<path d="M0 0L${P(r,a-11.25)}L${P(r,a+11.25)}Z" fill="${color}" opacity=".8"/>`;});
+  [['N',0],['E',90],['S',180],['W',270]].forEach(([t,a])=>{g+=`<text x="${P(96,a).split(' ')[0]}" y="${+P(96,a).split(' ')[1]+4}" text-anchor="middle" font-size="12" fill="var(--muted)">${t}</text>`;});
+  return g+(d.length?`<text y="4" text-anchor="middle" font-size="11" fill="var(--muted)">n=${d.length}</text>`:'<text y="4" text-anchor="middle" font-size="14" fill="var(--muted)">No history yet</text>')+'</svg>';
+}
+const tile=(id,span,title,s,src,body)=>card(id,title,s,src,body,'tile s'+span);
+const limLines=(s,keys)=>keys.map(k=>{const it=s.limits&&s.limits.items.find(i=>i.key===k);return it?{v:it.limit,color:'var(--red)'}:null;}).filter(Boolean);
+function limChip(s,key,lbl){
+  const it=s.limits&&s.limits.items.find(i=>i.key===key);
+  return it?`<span class="chip s-${esc(it.status)}">${lbl} ${it.value==null?'—':fmt(it.value,1)}/${esc(it.limit)} ${esc(it.unit)}</span>`:'';
+}
+function renderWeather(){
+  const s=state||{},w=s.weather||{},rows=(hist24&&hist24.weather)||[],win=(hist24&&hist24.window_s)||86400;
+  const dl=(a,b)=>fin(a)&&fin(b)?(a>=b?'+':'')+(a-b).toFixed(1):'—',ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`;
+  tile('w-wind',2,'WIND · ANEMOMETER COMPARISON',s,'met',
+    windRow('Anemometer 1','Starboard',w.wind_speed_1,w.wind_gust_1,w.wind_direction_1)+
+    windRow('Anemometer 2','Port',w.wind_speed_2,w.wind_gust_2,w.wind_direction_2)+
+    `<div class="sub">A1 − A2: speed ${dl(w.wind_speed_1,w.wind_speed_2)} kts · gust ${dl(w.wind_gust_1,w.wind_gust_2)} kts · dir ${dl(w.wind_direction_1,w.wind_direction_2)}°</div>`+
+    `<div class="chips">${limChip(s,'WindSpeedLimit','Wind max')}${limChip(s,'WindGustLimit','Gust max')}</div>`);
+  tile('w-rose1',2,'ANEMOMETER 1 ROSE · 24 h · FROM<span class="tag">REL</span>',s,'met',ch(rose(rows.map(r=>r[5]),'var(--accent)')));
+  tile('w-rose2',2,'ANEMOMETER 2 ROSE · 24 h · FROM<span class="tag">REL</span>',s,'met',ch(rose(rows.map(r=>r[6]),'var(--amber)')));
+  tile('w-trend-wind',3,'WIND SPEED / GUST (kts) · 24 h · solid A1, dashed A2',s,'met',ch(chart2(rows,
+    [{i:1,color:'var(--accent)',name:'Speed 1'},{i:2,color:'var(--accent)',name:'Speed 2',dash:'6 3'},{i:3,color:'var(--amber)',name:'Gust 1'},{i:4,color:'var(--amber)',name:'Gust 2',dash:'6 3'}],
+    {win,min:0,lims:limLines(s,['WindSpeedLimit','WindGustLimit'])}),'tall'));
+  const t=s.pressure_tendency||{state:'building'};
+  tile('w-trend-pressure',3,'PRESSURE (hPa) · 24 h',s,'met',
+    `<div class="row"><span class="mid">${val(w.pressure,1,'hPa')}</span><span class="mid ${t.rapid_fall?'s-amber':''}">${tendText(t)}</span><span class="sub">${fin(t.delta_hpa)?fmt(t.delta_hpa,1)+' hPa / 3 h':''}</span></div>`+
+    ch(chart2(rows,[{i:7,color:'var(--accent)',name:'Pressure'}],{win,h:170})));
+  tile('w-trend-temp',2,'TEMPERATURE (°C) · 24 h',s,'met',`<div class="row"><span class="mid">${val(w.temperature,1,'°C')}</span></div>`+ch(chart2(rows,[{i:8,color:'var(--amber)',name:'Temperature'}],{win,w:600,h:170})));
+  tile('w-trend-hum',2,'HUMIDITY (%) · 24 h',s,'met',`<div class="row"><span class="mid">${val(w.humidity,0,'%')}</span></div>`+ch(chart2(rows,[{i:9,color:'var(--accent)',name:'Humidity'}],{win,w:600,h:170,min:0,max:100})));
+  tile('w-rain',2,'RAINFALL',s,'met',`<div class="row"><span class="big">${val(w.rainfall,1,'')}</span></div><div class="sub">Cumulative, as reported by the sensor. No history is kept for rainfall.</div>`);
+}
+function renderAll(){renderOverview();if(tab==='weather')renderWeather();}
 function renderHealth(s){
   document.getElementById('health').innerHTML=Object.keys(SRC).map(k=>{
     const stale=!s.stale||s.stale[k],age=SRC[k][1](s);
@@ -203,7 +282,7 @@ async function poll(){
     if(!r.ok)throw new Error('HTTP '+r.status);
     state=await r.json();
   }catch(e){state=null;}
-  renderOverview();
+  renderAll();
 }
 async function pollHistory(){
   try{
@@ -211,7 +290,16 @@ async function pollHistory(){
     if(!r.ok)throw new Error('HTTP '+r.status);
     hist=await r.json();
   }catch(e){hist=null;}
-  renderOverview();
+  renderAll();
+}
+async function pollHist24(){
+  if(tab!=='weather')return;
+  try{
+    const r=await fetch('/api/history/24h',{cache:'no-store'});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    hist24=await r.json();
+  }catch(e){hist24=null;}
+  renderAll();
 }
 let saved=null;try{saved=localStorage.getItem('theme');}catch(e){}
 setTheme(saved==='light'?'light':'dark');
@@ -220,7 +308,7 @@ document.getElementById('range-toggle').onclick=()=>{range=range==='3h'?'24h':'3
 document.querySelectorAll('nav button').forEach(b=>{b.onclick=()=>{location.hash=b.dataset.tab;};});
 window.addEventListener('hashchange',setTab);
 setTab();tick();poll();pollHistory();
-setInterval(tick,1000);setInterval(poll,1000);setInterval(pollHistory,10000);
+setInterval(tick,1000);setInterval(poll,1000);setInterval(pollHistory,10000);setInterval(pollHist24,30000);
 </script>
 </body>
 </html>
