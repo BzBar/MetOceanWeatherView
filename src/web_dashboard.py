@@ -775,8 +775,24 @@ def modern_payload(model: SharedInputModel, tide_sensor_depth: Optional[float], 
             "motion": (payload["motion"] or {}).get("age_seconds")}
     payload["location_name"] = location_name
     payload["freshness_seconds"] = freshness_seconds
+    payload["pressure_tendency"] = model.weather_history.pressure_tendency()
     payload["stale"] = {key: ages[key] is None or ages[key] > freshness_seconds[key] for key in ages}
     return payload
+
+
+_HISTORY_WINDOWS = {"/api/history/3h": 3 * 3600, "/api/history/24h": 24 * 3600}
+
+
+def history_payload(model: SharedInputModel, window_s: int) -> dict:
+    """Weather rows from the 24 h ring plus Hs/Hmax/Tp from the wave history; no raw messages."""
+    wave = []
+    for r in model.snapshot().wave_tide.wave_history:
+        wave.append([_utc(r.received_at).timestamp(), r.value("SigWaveHeight"), r.value("MaxWaveHeight"),
+                     r.value("SpecPeakPeriod")])
+    if wave:
+        cutoff = max(r[0] for r in wave) - window_s
+        wave = [r for r in wave if r[0] >= cutoff]
+    return {"window_s": window_s, "weather": model.weather_history.series(window_s), "wave": wave}
 
 
 def _handler_type(model: SharedInputModel, tide_sensor_depth: Optional[float],
@@ -788,6 +804,10 @@ def _handler_type(model: SharedInputModel, tide_sensor_depth: Optional[float],
                 self._send(200, "text/html; charset=utf-8", MODERN_HTML.encode("utf-8"))
             elif self.path == "/classic":
                 self._send(200, "text/html; charset=utf-8", WEB_DASHBOARD_HTML.encode("utf-8"))
+            elif self.path in _HISTORY_WINDOWS:
+                body = json.dumps(history_payload(model, _HISTORY_WINDOWS[self.path]),
+                                  separators=(",", ":")).encode("utf-8")
+                self._send(200, "application/json; charset=utf-8", body)
             elif self.path in ("/api/state", "/api/modern"):
                 if self.path == "/api/state":
                     payload = snapshot_payload(model, tide_sensor_depth, freshness_seconds["motion"])

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from current_adcp import history_values
+from history import WeatherHistory
 from current_snapshot import CURRENT_HISTORY_SIZE, CurrentSample, CurrentSnapshot
 from motion import Cap437Window, MotionDashboardHistory, MotionSnapshot, MotionStatisticsAccumulator
 from weather_snapshot import WeatherSnapshot
@@ -54,6 +55,7 @@ class SharedInputModel:
         self._motion_stats = MotionStatisticsAccumulator()
         self._motion_history = MotionDashboardHistory()
         self._cap437 = Cap437Window()
+        self.weather_history = WeatherHistory()  # own lock; trend data for the web API (T23)
 
     @property
     def version(self) -> int:
@@ -95,6 +97,7 @@ class SharedInputModel:
         with self._lock:
             self._weather = weather
             self._last_weather_update_utc = datetime.now(timezone.utc)
+        self.weather_history.add(weather)
 
     def set_error(self, detail: str) -> None:
         with self._lock:
