@@ -5,7 +5,7 @@ import codecs
 from configparser import ConfigParser, SectionProxy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Mapping, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -163,6 +163,16 @@ class RTDataLoggerConfig:
     logging_dir: Path
 
 
+LIMIT_KEYS = ("WindSpeedLimit", "WindGustLimit", "HsLimit", "HmaxLimit", "PitchLimit", "RollLimit",
+              "HeaveLimit", "CurrentSpeedLimit")
+
+
+@dataclass(frozen=True)
+class OperationalLimits:
+    amber_fraction: float
+    limits: Mapping[str, float]
+
+
 @dataclass(frozen=True)
 class PocSettings:
     application: ApplicationSettings
@@ -182,12 +192,13 @@ class PocSettings:
     met_email_warnings: Optional[MetEmailWarningsConfig]
     amol: Optional[AmolConfig]
     rtdatalogger: Optional[RTDataLoggerConfig]
+    operational_limits: Optional[OperationalLimits] = None
 
 
 RESERVED_SECTIONS = frozenset({
     "System", "File", "AMOL", "RTDataLogger", "MetOceanRT", "WindSensorConfig", "WindSensorNames",
     "Met_Calibration", "Manual_Heading", "HeaveDisplay", "ADCP_Configuration", "TideWave_Configuration",
-    "Met_EmailWarnings_Configuration",
+    "Met_EmailWarnings_Configuration", "Operational_Limits",
 })
 SYSTEM_KEYS = ("Mode", "InputMode", "CaptureDirectory", "SharedReportDirectory", "ActiveSensor", "DashboardPort",
                "DashboardRefreshSeconds", "DashboardDebug", "DevelopmentBindAddress", "TestSiteBindAddress")
@@ -310,6 +321,7 @@ def load_settings(path) -> PocSettings:
         met_email_warnings=_load_met_email_warnings(parser),
         amol=_load_amol(parser),
         rtdatalogger=_load_rtdatalogger(parser),
+        operational_limits=_load_operational_limits(parser),
     )
 
 
@@ -518,3 +530,21 @@ def _load_rtdatalogger(parser: ConfigParser) -> Optional[RTDataLoggerConfig]:
     dll_folder = _req(sec, "DllFolder") if enabled else _get(sec, "DllFolder", default="RTDataLogger")
     return RTDataLoggerConfig(enabled, resolve_path(dll_folder),
                               resolve_path(_get(sec, "LoggingDir", default="RTDataLogger_LogFiles")))
+
+
+def _load_operational_limits(parser: ConfigParser) -> Optional[OperationalLimits]:
+    sec = _section(parser, "Operational_Limits")
+    if sec is None:
+        return None
+    # ConfigParser keeps inline comments (`35 ; kts [VERIFY]`); strip them for this section only.
+    raw = {key: value.split(";", 1)[0].strip() for key, value in sec.items()}
+    amber = _convert(float, sec.name, "AmberFraction", raw.pop("amberfraction", "0.8"))
+    _check(0 < amber < 1, "[Operational_Limits] AmberFraction must be between 0 and 1 (exclusive).")
+    allowed = {key.casefold(): key for key in LIMIT_KEYS}
+    limits = {}
+    for key, value in raw.items():
+        _check(key in allowed, f"[Operational_Limits] unknown key: {key}")
+        number = _convert(float, sec.name, allowed[key], value)
+        _check(number > 0 and number != float("inf"), f"[Operational_Limits] {allowed[key]} must be a positive number.")
+        limits[allowed[key]] = number
+    return OperationalLimits(amber, limits) if limits else None

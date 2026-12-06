@@ -1228,7 +1228,8 @@ def main(config_path=None) -> None:
                   ("motion", "motion_source")) if section in by_section}
     web_dashboard = LocalWebDashboard(runtime.model, web_bind_address, web_port, settings.tide_wave.head_depth,
                                       freshness.get("motion", 60.0),
-                                      settings.amol.location_name if settings.amol else "", freshness)
+                                      settings.amol.location_name if settings.amol else "", freshness,
+                                      settings.operational_limits)
     web_dashboard.start()
     app = QApplication(sys.argv)
     window = OperatorMainWindow(settings, runtime, web_dashboard)
