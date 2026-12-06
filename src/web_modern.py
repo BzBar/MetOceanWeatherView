@@ -99,7 +99,11 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 <section id="w-trend-wind"></section><section id="w-trend-pressure"></section>
 <section id="w-trend-temp"></section><section id="w-trend-hum"></section><section id="w-rain"></section>
 </main>
-<main id="waves" hidden></main>
+<main id="waves" class="pg" hidden>
+<section id="v-now"></section><section id="v-trend-h"></section>
+<section id="v-trend-period"></section><section id="v-trend-dir"></section><section id="v-tide-level"></section>
+<section id="v-tide-temp"></section><section id="v-tide-cond"></section>
+</main>
 <main id="current" hidden></main>
 <main id="motion" hidden></main>
 <script>
@@ -214,14 +218,14 @@ function chart2(rows,series,o){
   let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
   bands.forEach(b=>{const a=Y(Math.min(b[1],hi)),c=Y(Math.max(b[0],lo));if(c>a)g+=`<rect x="${L}" y="${a.toFixed(1)}" width="${W-L-R}" height="${(c-a).toFixed(1)}" fill="${b[2]}" opacity=".15"/>`;});
   for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)"/><text x="${L-6}" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="12" fill="var(--muted)">${v.toFixed(dec)}</text>`;}
-  for(let k=0;k<=4;k++){const t=t0+win*k/4;g+=`<text x="${X(t).toFixed(1)}" y="${H-5}" text-anchor="${k?k<4?'middle':'end':'start'}" font-size="12" fill="var(--muted)">${pts.length?new Date(t*1000).toISOString().slice(11,win<900?19:16):''}</text>`;}
+  for(let k=0;k<=4;k++){const t=t0+win*k/4;g+=`<text x="${X(t).toFixed(1)}" y="${H-5}" text-anchor="${k?k<4?'middle':'end':'start'}" font-size="12" fill="var(--muted)">${vals.length?new Date(t*1000).toISOString().slice(11,win<900?19:16):''}</text>`;}
   lims.forEach(l=>{g+=`<line x1="${L}" x2="${W-R}" y1="${Y(l.v).toFixed(1)}" y2="${Y(l.v).toFixed(1)}" stroke="${l.color}" stroke-dasharray="6 4" stroke-width="1.5"/>`;});
   series.forEach(x=>{
     const p=pts.filter(r=>fin(r[x.i])&&r[0]>=t0);
     if(o.dots)g+=p.map(r=>`<circle cx="${X(r[0]).toFixed(1)}" cy="${Y(r[x.i]).toFixed(1)}" r="2.5" fill="${x.color}"/>`).join('');
     else if(p.length)g+=`<path d="${p.map((r,n)=>(n?'L':'M')+X(r[0]).toFixed(1)+' '+Y(r[x.i]).toFixed(1)).join('')}" fill="none" stroke="${x.color}" stroke-width="2"${x.dash?` stroke-dasharray="${x.dash}"`:''}/>`;
   });
-  if(!pts.length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No history yet</text>`;
+  if(!vals.length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No history yet</text>`;
   g+=`<text x="${L+8}" y="${T}" font-size="12">${series.map(x=>`<tspan fill="${x.color}">${x.name}</tspan>`).join(' / ')}</text>`;
   return g+'</svg>';
 }
@@ -262,7 +266,24 @@ function renderWeather(){
   tile('w-trend-hum',2,'HUMIDITY (%) · 24 h',s,'met',`<div class="row"><span class="mid">${val(w.humidity,0,'%')}</span></div>`+ch(chart2(rows,[{i:9,color:'var(--accent)',name:'Humidity'}],{win,w:600,h:170,min:0,max:100})));
   tile('w-rain',2,'RAINFALL',s,'met',`<div class="row"><span class="big">${val(w.rainfall,1,'')}</span></div><div class="sub">Cumulative, as reported by the sensor. No history is kept for rainfall.</div>`);
 }
-function renderAll(){renderOverview();if(tab==='weather')renderWeather();}
+function renderWaves(){
+  const s=state||{},wt=s.wave_tide,wave=wt&&wt.latest_wave,ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`,at=r=>Date.parse(r.received_at)/1000;
+  const wr=((wt&&wt.wave_history)||[]).map(r=>[at(r),field(r,'SigWaveHeight'),field(r,'MaxWaveHeight'),field(r,'SpecPeakPeriod'),field(r,'MeanWavePeriod'),field(r,'PeakDirection'),field(r,'MeanDirection')]);
+  const tr=((wt&&wt.tide_history)||[]).map(r=>{const d=field(r,'Depth');return [at(r),fin(d)&&fin(s.tide_sensor_depth)?d-s.tide_sensor_depth:null,field(r,'Temperature'),field(r,'Conductivity')];});
+  const pk=field(wave,'PeakDirection'),mn=field(wave,'MeanDirection'),dr=(l,d)=>`<div class="row"><span class="lbl">${l}</span>${arrow(fin(d)?d+180:null)}<span class="mid">${fmt(d,0)}°</span><span class="sub">from</span></div>`;
+  const big=(l,k,v,u)=>`<div class="row"><span class="lbl">${l}</span><span class="big s-${stat(s,k)}">${val(v,2,u)}</span></div>`;
+  tile('v-now',2,'SEA STATE',s,'wave_tide',big('Hs','HsLimit',field(wave,'SigWaveHeight'),'m')+big('Hmax','HmaxLimit',field(wave,'MaxWaveHeight'),'m')+
+    `<div class="row"><span class="lbl">Tp</span><span class="mid">${val(field(wave,'SpecPeakPeriod'),1,'s')}</span></div>`+dr('Peak dir',pk)+dr('Mean dir',mn)+
+    `<div class="chips">${limChip(s,'HsLimit','Hs')}${limChip(s,'HmaxLimit','Hmax')}</div>`);
+  tile('v-trend-h',4,'WAVE HEIGHT (m) · Hs / Hmax',s,'wave_tide',ch(chart2(wr,[{i:1,color:'var(--accent)',name:'Hs'},{i:2,color:'var(--amber)',name:'Hmax'}],
+    {w:1200,min:0,lims:limLines(s,['HsLimit','HmaxLimit'])}),'tall'));
+  tile('v-trend-period',2,'WAVE PERIOD (s) · Tp / T1',s,'wave_tide',ch(chart2(wr,[{i:3,color:'var(--accent)',name:'Tp'},{i:4,color:'var(--amber)',name:'T1 mean'}],{w:600,min:0})));
+  tile('v-trend-dir',2,'WAVE DIRECTION (°) · peak / mean, from',s,'wave_tide',ch(chart2(wr,[{i:5,color:'var(--accent)',name:'Peak'},{i:6,color:'var(--amber)',name:'Mean'}],{w:600,min:0,max:360,dots:true})));
+  tile('v-tide-level',2,'TIDE WATER LEVEL (m above chart datum)',s,'wave_tide',ch(chart2(tr,[{i:1,color:'var(--accent)',name:'Water level'}],{w:600})));
+  tile('v-tide-temp',3,'TIDE SENSOR TEMPERATURE (°C)',s,'wave_tide',ch(chart2(tr,[{i:2,color:'var(--amber)',name:'Temperature'}],{h:170})));
+  tile('v-tide-cond',3,'TIDE SENSOR CONDUCTIVITY (mS/cm)',s,'wave_tide',ch(chart2(tr,[{i:3,color:'var(--accent)',name:'Conductivity'}],{h:170})));
+}
+function renderAll(){renderOverview();if(tab==='weather')renderWeather();if(tab==='waves')renderWaves();}
 function renderHealth(s){
   document.getElementById('health').innerHTML=Object.keys(SRC).map(k=>{
     const stale=!s.stale||s.stale[k],age=SRC[k][1](s);

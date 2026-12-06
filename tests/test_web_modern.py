@@ -302,6 +302,56 @@ class WeatherRender(unittest.TestCase):
             self.assertNotRegex(json.dumps(e), r"NaN|undefined")
 
 
+WAVES_IDS = ("v-now", "v-trend-h", "v-trend-period", "v-trend-dir", "v-tide-level", "v-tide-temp", "v-tide-cond")
+
+
+class WavesRender(unittest.TestCase):
+    def run_waves(self, patch=None, drop=()):
+        return _tab("renderWaves()", patch, drop)
+
+    def test_dom_ids(self):
+        for i in WAVES_IDS:
+            self.assertIn(f'id="{i}"', MODERN_HTML)
+
+    def test_full_render(self):
+        e = self.run_waves()
+        for i in WAVES_IDS:
+            self.assertEqual(e[i]["className"].split()[0], "tile", i)
+        self.assertIn("<circle", e["v-trend-dir"]["innerHTML"])
+        for i in ("v-trend-h", "v-trend-period", "v-tide-level", "v-tide-temp"):
+            self.assertIn("<path", e[i]["innerHTML"], i)
+        self.assertIn("No history yet", e["v-tide-cond"]["innerHTML"])  # SVF fixture has no conductivity
+        self.assertIn("s-red", e["v-now"]["innerHTML"])  # Hs limit red in fixture
+        self.assertIn("Hs 1.6/1.5 m", e["v-now"]["innerHTML"])
+        self.assertIn("stroke-dasharray", e["v-trend-h"]["innerHTML"])
+        self.assertIn("Peak dir", e["v-now"]["innerHTML"])
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+
+    def test_stale_greyed(self):
+        e = self.run_waves({"stale": {**{k: False for k in FRESHNESS}, "wave_tide": True}})
+        for i in WAVES_IDS:
+            self.assertTrue(e[i]["className"].endswith(" stale"), i)
+        self.assertIn("STALE", e["v-now"]["innerHTML"])
+
+    def test_missing_shows_dash(self):
+        e = self.run_waves({"limits": None}, drop=("wave_tide",))
+        self.assertIn("\u2014", e["v-now"]["innerHTML"])
+        for i in WAVES_IDS[1:]:
+            self.assertIn("No history yet", e[i]["innerHTML"], i)
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+
+    def test_empty_history(self):
+        wt = {"age_seconds": 3.0, "latest_wave": None, "latest_tide": None, "wave_history": [], "tide_history": []}
+        e = self.run_waves({"wave_tide": wt})
+        for i in WAVES_IDS[1:]:
+            self.assertIn("No history yet", e[i]["innerHTML"], i)
+
+    def test_no_tide_sensor_depth_no_level_curve(self):
+        e = self.run_waves({"tide_sensor_depth": None})
+        self.assertIn("No history yet", e["v-tide-level"]["innerHTML"])
+        self.assertIn("<path", e["v-tide-temp"]["innerHTML"])
+
+
 class DemoIni(unittest.TestCase):
     def test_loads_with_all_sensors(self):
         settings = load_settings(ROOT / "config" / "metrtgen2_demo.ini")
