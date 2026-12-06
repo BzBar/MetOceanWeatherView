@@ -16,11 +16,11 @@ E0 = T0.timestamp()
 H = 3600.0
 
 
-def wx(sec, pressure=1000.0, version=1):
+def wx(sec, pressure=1000.0, version=1, rain=0.0):
     return WeatherSnapshot(observed_at=T0 + timedelta(seconds=sec), version=version, wind_speed_1=1.0,
                            wind_direction_1=2.0, wind_gust_1=3.0, wind_speed_2=4.0, wind_direction_2=5.0,
                            wind_gust_2=6.0, temperature=20.0, humidity=50.0, pressure=pressure,
-                           rainfall=0.0, raw_message="RAW-SECRET")
+                           rainfall=rain, raw_message="RAW-SECRET")
 
 
 def tendency(delta, hours=3.0):
@@ -39,7 +39,12 @@ class HistoryTests(unittest.TestCase):
             h.add(wx(s))
         rows = h.series(86400)
         self.assertEqual([r[0] for r in rows], [E0, E0 + 10, E0 + 25])
-        self.assertEqual(rows[0], (E0, 1.0, 4.0, 3.0, 6.0, 2.0, 5.0, 1000.0, 20.0, 50.0))
+        self.assertEqual(rows[0], (E0, 1.0, 4.0, 3.0, 6.0, 2.0, 5.0, 1000.0, 20.0, 50.0, 0.0))
+
+    def test_rainfall_is_last_column(self):
+        h = WeatherHistory()
+        h.add(wx(0, rain=3.5))
+        self.assertEqual(h.series(86400)[0][-1], 3.5)
 
     def test_out_of_order_and_duplicate_skipped(self):
         h = WeatherHistory()
@@ -140,7 +145,7 @@ class HistoryEndpoints(unittest.TestCase):
             self.assertEqual(set(data), {"window_s", "weather", "wave"})
             self.assertEqual(data["window_s"], window)
             self.assertEqual(len(data["weather"]), 3)
-            self.assertEqual(len(data["weather"][0]), 10)
+            self.assertEqual(len(data["weather"][0]), 11)  # rainfall appended last
             self.assertEqual(data["wave"], [[E0, 1.0, 1.6, 8.0]])
 
     def test_wave_filtered_by_window(self):

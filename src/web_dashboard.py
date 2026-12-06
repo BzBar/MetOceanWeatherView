@@ -14,7 +14,6 @@ from shared_model import SharedInputModel
 from wave_tide import (CURRENT_PARAMETER_DEFINITIONS, TIDE_PARAMETER_DEFINITIONS,
                        WAVE_PARAMETER_DEFINITIONS, WaveTideRecord, derive_current_vector,
                        display_unit)
-from web_modern import MODERN_HTML
 
 DEFAULT_FRESHNESS_SECONDS = 60.0
 
@@ -769,7 +768,8 @@ DEFAULT_SOURCE_FRESHNESS = {"met": 5.0, "wave_tide": 1800.0, "current": 900.0, "
 
 
 def modern_payload(model: SharedInputModel, tide_sensor_depth: Optional[float], location_name: str,
-                   freshness_seconds: dict, limits: Optional[OperationalLimits] = None) -> dict:
+                   freshness_seconds: dict, limits: Optional[OperationalLimits] = None,
+                   current_slice_seconds: float = 10.0) -> dict:
     payload = snapshot_payload(model, tide_sensor_depth, freshness_seconds["motion"])
     ages = {"met": payload["data_age_seconds"],
             "wave_tide": (payload["wave_tide"] or {}).get("age_seconds"),
@@ -777,6 +777,7 @@ def modern_payload(model: SharedInputModel, tide_sensor_depth: Optional[float], 
             "motion": (payload["motion"] or {}).get("age_seconds")}
     payload["location_name"] = location_name
     payload["freshness_seconds"] = freshness_seconds
+    payload["display"] = {"current_slice_seconds": current_slice_seconds}
     payload["pressure_tendency"] = model.weather_history.pressure_tendency()
     payload["stale"] = {key: ages[key] is None or ages[key] > freshness_seconds[key] for key in ages}
     payload["limits"] = (None if limits is None else
@@ -801,11 +802,12 @@ def history_payload(model: SharedInputModel, window_s: int) -> dict:
 
 def _handler_type(model: SharedInputModel, tide_sensor_depth: Optional[float],
                   freshness_seconds: dict, location_name: str,
-                  limits: Optional[OperationalLimits] = None) -> type:
+                  limits: Optional[OperationalLimits] = None, current_slice_seconds: float = 10.0) -> type:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             # Exact match: query strings and other paths are 404.
             if self.path == "/":
+                from web_modern import MODERN_HTML  # lazy: web_modern reads WEB_DASHBOARD_HTML at import
                 self._send(200, "text/html; charset=utf-8", MODERN_HTML.encode("utf-8"))
             elif self.path == "/classic":
                 self._send(200, "text/html; charset=utf-8", WEB_DASHBOARD_HTML.encode("utf-8"))
@@ -817,7 +819,8 @@ def _handler_type(model: SharedInputModel, tide_sensor_depth: Optional[float],
                 if self.path == "/api/state":
                     payload = snapshot_payload(model, tide_sensor_depth, freshness_seconds["motion"])
                 else:
-                    payload = modern_payload(model, tide_sensor_depth, location_name, freshness_seconds, limits)
+                    payload = modern_payload(model, tide_sensor_depth, location_name, freshness_seconds, limits,
+                                             current_slice_seconds)
                 body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
                 self._send(200, "application/json; charset=utf-8", body)
             else:
@@ -842,11 +845,11 @@ class LocalWebDashboard:
                  tide_sensor_depth: Optional[float] = None,
                  motion_freshness_seconds: float = DEFAULT_FRESHNESS_SECONDS,
                  location_name: str = "", freshness_seconds: Optional[dict] = None,
-                 limits: Optional[OperationalLimits] = None):
+                 limits: Optional[OperationalLimits] = None, current_slice_seconds: float = 10.0):
         freshness = {**DEFAULT_SOURCE_FRESHNESS, "motion": motion_freshness_seconds,
                      **(freshness_seconds or {})}
         self._server = ThreadingHTTPServer(
-            (bind_address, port), _handler_type(model, tide_sensor_depth, freshness, location_name, limits))
+            (bind_address, port), _handler_type(model, tide_sensor_depth, freshness, location_name, limits, current_slice_seconds))
         self._server.daemon_threads = True
         self._thread = Thread(target=self._server.serve_forever, name="metrtgen2-web-dashboard",
                               daemon=True)

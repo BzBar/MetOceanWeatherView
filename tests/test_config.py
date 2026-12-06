@@ -66,6 +66,9 @@ class ShippedIniTests(unittest.TestCase):
     def sensor(self, section):
         return next(s for s in self.s.sensors if s.section == section)
 
+    def test_never_seeds_demo_history(self):
+        self.assertEqual(self.s.demo.seed_history_hours, 0)
+
     def test_system_and_dashboard(self):
         s = self.s
         self.assertEqual(s.input_mode, "file")
@@ -222,6 +225,22 @@ class LoaderTests(TempIni, unittest.TestCase):
         s = self.load(SYSTEM + PORT_SOURCE + "[HeaveDisplay]\nHeaveAtSensorEnabled = 1\nDataSource = FILE\n")
         self.assertEqual([x.section for x in s.sensors], ["Met_Source"])
         self.assertTrue(s.heave_display.heave_at_sensor_enabled)
+
+    def test_current_slice_seconds(self):
+        self.assertEqual(self.load(SYSTEM + PORT_SOURCE).operational_display.current_slice_seconds, 10.0)
+        s = self.load(SYSTEM + PORT_SOURCE + "[Operational_Display]\nCurrentSliceSeconds = 2.5\n")
+        self.assertEqual(s.operational_display.current_slice_seconds, 2.5)
+        self.assertEqual([x.section for x in s.sensors], ["Met_Source"])
+        for bad in ("0", "-3", "abc", "inf"):
+            self.assertRejected(SYSTEM + PORT_SOURCE + f"[Operational_Display]\nCurrentSliceSeconds = {bad}\n",
+                                "CurrentSliceSeconds")
+
+    def test_demo_seed_hours(self):
+        self.assertEqual(self.load(SYSTEM + PORT_SOURCE).demo.seed_history_hours, 0)
+        self.assertEqual(self.load(SYSTEM + PORT_SOURCE + "[Demo]\nSeedHistoryHours = 24\n").demo.seed_history_hours, 24)
+        self.assertEqual(self.load(SYSTEM + PORT_SOURCE + "[Demo]\nSeedHistoryHours = 0\n").demo.seed_history_hours, 0)
+        for bad in ("25", "-1", "1.5", "abc"):
+            self.assertRejected(SYSTEM + PORT_SOURCE + f"[Demo]\nSeedHistoryHours = {bad}\n", "SeedHistoryHours")
 
     def test_active_sensor_must_exist_and_be_enabled(self):
         self.assertRejected(SYSTEM.replace("ActiveSensor = Met_Source", "ActiveSensor = Nope") + PORT_SOURCE,

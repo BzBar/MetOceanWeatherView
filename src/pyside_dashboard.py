@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFr
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from acquisition_runtime import AcquisitionRuntime
+from demo_seed import seed as seed_demo_history
 from config import PROJECT_ROOT, ConfigurationError, load_settings
 from current_widgets import (LEVEL_COLORS, LEVELS, CurrentProfileWidget, CurrentRoseWidget, CurrentTrendWidget,
                              depth_axis_max, history_series, speed_axis_max)
@@ -1219,6 +1220,8 @@ def main(config_path=None) -> None:
     except ConfigurationError as error:
         raise SystemExit(f"Startup configuration error: {error}") from error
     runtime = AcquisitionRuntime(settings)
+    if settings.demo.seed_history_hours > 0:
+        seed_demo_history(runtime.model, settings.demo.seed_history_hours, settings.tide_wave.head_depth or 0.0)
     runtime.start()
     web_bind_address = os.environ.get("METRTGEN2_WEB_BIND_ADDRESS", "0.0.0.0")
     web_port = int(os.environ.get("METRTGEN2_WEB_PORT", settings.dashboard.port))
@@ -1229,7 +1232,8 @@ def main(config_path=None) -> None:
     web_dashboard = LocalWebDashboard(runtime.model, web_bind_address, web_port, settings.tide_wave.head_depth,
                                       freshness.get("motion", 60.0),
                                       settings.amol.location_name if settings.amol else "", freshness,
-                                      settings.operational_limits)
+                                      settings.operational_limits,
+                                      current_slice_seconds=settings.operational_display.current_slice_seconds)
     web_dashboard.start()
     app = QApplication(sys.argv)
     window = OperatorMainWindow(settings, runtime, web_dashboard)

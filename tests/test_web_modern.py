@@ -86,6 +86,30 @@ class ModernRoutes(unittest.TestCase):
         self.assertEqual(set(payload["stale"]), set(FRESHNESS))
         self.assertNotIn("raw", body.decode("utf-8"))
 
+    def test_display_current_slice_seconds(self):
+        self.serve(_model(0))
+        self.assertEqual(json.loads(self.get("/api/modern")[2])["display"], {"current_slice_seconds": 10.0})
+        self.serve(_model(0), current_slice_seconds=4.0)
+        self.assertEqual(json.loads(self.get("/api/modern")[2])["display"], {"current_slice_seconds": 4.0})
+
+    def test_main_passes_slice_seconds(self):
+        settings = load_settings(ROOT / "config" / "metrtgen2_demo.ini")
+        with mock.patch("pyside_dashboard.AcquisitionRuntime"), mock.patch("pyside_dashboard.OperatorMainWindow"), \
+                mock.patch("pyside_dashboard.QApplication"), mock.patch("pyside_dashboard.LocalWebDashboard") as web, \
+                mock.patch("pyside_dashboard.load_settings", return_value=settings), self.assertRaises(SystemExit):
+            pyside_dashboard.main("x.ini")
+        self.assertEqual(web.call_args.kwargs["current_slice_seconds"], settings.operational_display.current_slice_seconds)
+
+    def test_main_seeds_only_when_configured(self):
+        for ini, calls in (("metrtgen2_demo.ini", 1), ("metrtgen2.ini", 0)):
+            settings = load_settings(ROOT / "config" / ini)
+            with mock.patch("pyside_dashboard.AcquisitionRuntime"), mock.patch("pyside_dashboard.OperatorMainWindow"), \
+                    mock.patch("pyside_dashboard.QApplication"), mock.patch("pyside_dashboard.LocalWebDashboard"), \
+                    mock.patch("pyside_dashboard.seed_demo_history") as seed, \
+                    mock.patch("pyside_dashboard.load_settings", return_value=settings), self.assertRaises(SystemExit):
+                pyside_dashboard.main("x.ini")
+            self.assertEqual(seed.call_count, calls, ini)
+
     def test_stale_flags_per_source_from_config(self):
         # weather published just now: stale only for a tiny threshold; absent sources are stale.
         model = _model(0)
@@ -155,7 +179,7 @@ _LIMITS = {"overall": "red", "items": [
     {"key": "HeaveLimit", "label": "Heave", "unit": "m", "value": None, "limit": 2.0, "status": "unknown"}]}
 _MOTION = {"latest": {"pitch": -0.41, "roll": 1.42, "heave": 0.1}, "age_seconds": 1.0,
            "cap437": {"roll_max": 1.5, "pitch_max": 0.5, "max_heave": 0.2}}
-_HIST = {"window_s": 10800, "weather": [[1000.0 + 600 * i, 8.0 + i, 5.0, 9.0, 7.0, 0, 0, 1010, 29, 60]
+_HIST = {"window_s": 10800, "weather": [[1000.0 + 600 * i, 8.0 + i, 5.0, 9.0, 7.0, 0, 0, 1010, 29, 60, 0.2 * i]
                                         for i in range(19)],
          "wave": [[1000.0 + 600 * i, 0.5, 1.0, 5.0] for i in range(19)]}
 
@@ -183,79 +207,155 @@ console.log(JSON.stringify(els));""")
 
 
 def _overview(state_patch=None, hist=_HIST, drop=()):
-    return _tab("renderOverview()", state_patch, drop, hist=hist)
+    return _tab("renderOverview()", state_patch, drop, hist24=hist)
+
+
+OV_IDS = ("limits-strip", "health", "ov-a1", "ov-a2", "ov-baro", "ov-env", "ov-wave",
+          "ov-tide", "ov-cur", "t-met", "t-wave", "t-tide", "t-cur")
 
 
 class OverviewRender(unittest.TestCase):
     def test_dom_ids_and_no_external_urls(self):
-        for i in ("limits-strip", "card-wind", "card-sea", "card-weather", "card-motion", "card-current",
-                  "trend-wind", "trend-sea", "health", "range-toggle"):
+        for i in OV_IDS:
             self.assertIn(f'id="{i}"', MODERN_HTML)
+        for gone in ("card-wind", "trend-sea", "range-toggle"):
+            self.assertNotIn(gone, MODERN_HTML)
         self.assertNotRegex(MODERN_HTML, r"https?://|//cdn|@import")
 
     def test_full_render(self):
         e = _overview()
-        self.assertEqual(e["title"]["textContent"], "MetOcean Overview \u00b7 [AMOL] DEMO")
+        self.assertEqual(e["title"]["textContent"], "MetOcean Overview · [AMOL] DEMO")
         self.assertEqual(e["sources-chip"]["textContent"], "4/4 sources live")
         strip = e["limits-strip"]["innerHTML"]
         self.assertIn("badge s-red", strip)
         for cls, text in (("s-amber", "Wind 28/35 kts"), ("s-red", "Hs 1.6/1.5 m"),
-                          ("s-green", "Roll 0.5/3 deg"), ("s-unknown", "Heave \u2014/2 m")):
+                          ("s-green", "Roll 0.5/3 deg"), ("s-unknown", "Heave —/2 m")):
             self.assertRegex(strip, rf'chip {cls}">{re.escape(text)}')
-        self.assertEqual(e["card-wind"]["innerHTML"].count('class="tag">REL'), 2)
-        self.assertIn("8.8", e["card-wind"]["innerHTML"])
-        self.assertIn("s-red", e["card-sea"]["innerHTML"])
-        self.assertIn("rapid fall", e["card-weather"]["innerHTML"])
-        self.assertIn("s-amber", e["card-weather"]["innerHTML"])
-        self.assertIn("CAP 437 max", e["card-motion"]["innerHTML"])
-        self.assertIn("0.25", e["card-current"]["innerHTML"])
-        self.assertEqual(e["card-wind"]["className"], "card")
-        self.assertIn("stroke-dasharray", e["trend-wind"]["innerHTML"])
-        self.assertIn("<path", e["trend-sea"]["innerHTML"])
+        for i, spd in ((1, "8.8"), (2, "6.0")):
+            a = e[f"ov-a{i}"]["innerHTML"]
+            self.assertEqual(a.count("<svg"), 2)  # compass + speed dial
+            self.assertIn("tag\">REL", a)
+            self.assertIn(f"ANEMOMETER {i}", a)
+            self.assertIn("vbx", a)
+            self.assertIn(spd, a)
+            self.assertEqual(e[f"ov-a{i}"]["className"], "pn")
+        self.assertIn("vbx s-amber", e["ov-a1"]["innerHTML"])  # WindSpeedLimit amber colours the speed box
+        self.assertIn("1006.0", e["ov-baro"]["innerHTML"])
+        self.assertIn("rapid fall", e["ov-baro"]["innerHTML"])
+        env = e["ov-env"]["innerHTML"]
+        self.assertEqual(env.count("<svg"), 3)  # thermometer, humidity tube, rainfall bars
+        for text in ("29.5", "67", "cumulative", "mm/h"):
+            self.assertIn(text, env)
+        self.assertIn('class="hv s-red"', e["ov-wave"]["innerHTML"])  # Hs 1.6 > limit coloured by status
+        self.assertIn("now", e["ov-tide"]["innerHTML"])
+        self.assertIn("stroke-dasharray", e["ov-wave"]["innerHTML"])  # Hs/Hmax limit lines
+        self.assertIn("<path", e["ov-wave"]["innerHTML"])
+        self.assertEqual(e["ov-cur"]["innerHTML"].count("<svg"), 2)  # profile + rose
+        self.assertIn("0.3 kts", e["ov-cur"]["innerHTML"])  # no bins: falls back to the surface rose value
+        for t, head in (("t-met", "One-Minute Meteorology Summary at"), ("t-wave", "Wave Data at"),
+                        ("t-tide", "Tide / Misc Data at"), ("t-cur", "Surface Current at")):
+            self.assertIn(head, e[t]["innerHTML"], t)
+        met = e["t-met"]["innerHTML"]
+        for s in ("Mean Wind Speed 1", "Maximum Wind Gust 2", "Mean Barometric Pressure", "Accumulated Rainfall"):
+            self.assertIn(s, met)
+        self.assertIn("Significant Wave Height", e["t-wave"]["innerHTML"])
+        self.assertIn("Tide Above Datum", e["t-tide"]["innerHTML"])
+        self.assertIn("Current Speed", e["t-cur"]["innerHTML"])
         self.assertEqual(e["health"]["innerHTML"].count("LIVE"), 4)
 
     def test_no_limits_hides_strip(self):
         e = _overview({"limits": None})
         self.assertEqual(e["limits-strip"]["innerHTML"], "")
-        self.assertNotIn("stroke-dasharray", e["trend-wind"]["innerHTML"])
+        self.assertNotIn("stroke-dasharray", e["ov-wave"]["innerHTML"])
+        self.assertNotIn(" s-amber\">8", e["ov-a1"]["innerHTML"])
 
     def test_stale_source_greyed(self):
         e = _overview({"stale": {**{k: False for k in FRESHNESS}, "wave_tide": True},
                        "wave_tide": {"age_seconds": 42.0, "latest_wave": None, "latest_tide": None}})
-        self.assertEqual(e["card-sea"]["className"], "card stale")
-        self.assertIn("STALE \u00b7 42 s", e["card-sea"]["innerHTML"])
-        self.assertEqual(e["card-wind"]["className"], "card")
+        for i in ("ov-wave", "ov-tide", "t-wave", "t-tide"):
+            self.assertEqual(e[i]["className"], "pn stale" if i[0] == "o" else "pn tb stale", i)
+        self.assertIn("STALE · 42 s", e["ov-wave"]["innerHTML"])
+        self.assertEqual(e["ov-a1"]["className"], "pn")
         self.assertEqual(e["sources-chip"]["textContent"], "3/4 sources live")
-        self.assertIn("Wave/Tide: STALE \u00b7 42 s", e["health"]["innerHTML"])
+        self.assertIn("Wave/Tide: STALE · 42 s", e["health"]["innerHTML"])
 
     def test_missing_data_shows_dash(self):
         e = _overview({"limits": None}, drop=("wave_tide", "current", "motion", "weather"))
-        for card in ("card-wind", "card-sea", "card-weather", "card-motion", "card-current"):
-            html = e[card]["innerHTML"]
-            self.assertIn("\u2014", html, card)
+        for i in OV_IDS[2:]:
+            html = e[i]["innerHTML"]
+            self.assertTrue(html, i)
             for bad in ("NaN", "undefined", "null"):
-                self.assertNotIn(bad, html, card)
+                self.assertNotIn(bad, html, i)
+        for i in ("ov-a1", "ov-baro", "ov-env", "t-met", "t-wave", "t-tide", "t-cur"):
+            self.assertIn("—", e[i]["innerHTML"], i)
 
     def test_empty_or_missing_history(self):
-        for hist in ({"window_s": 10800, "weather": [], "wave": []}, None):
+        for hist in ({"window_s": 86400, "weather": [], "wave": []}, None):
             e = _overview(hist=hist)
-            self.assertIn("No history yet", e["trend-wind"]["innerHTML"])
-            self.assertIn("No history yet", e["trend-sea"]["innerHTML"])
+            self.assertIn("No history yet", e["ov-wave"]["innerHTML"])
+            self.assertIn("—", e["t-met"]["innerHTML"])
+            self.assertIn("Wave Data at", e["t-wave"]["innerHTML"])
+
+    def test_half_dial_bands_and_needles(self):
+        e = _tab("els.x={innerHTML:halfDial(12,50,true)}")["x"]["innerHTML"]
+        for col in ("#C9CCD1", "#F2C500", "#E5601F", "#E21836"):
+            self.assertIn(f'stroke="{col}" stroke-width="14"', e)
+        self.assertEqual(e.count('stroke-width="14"'), 4)
+        self.assertEqual(e.count("<polygon"), 2)  # speed + gust needle
+        self.assertIn(">60<", e)
+
+    def test_rain_hourly_increase_and_reset(self):
+        t1, row = 100000.0, lambda t, c: [t, 0, 0, 0, 0, 0, 0, 0, 0, 0, c]
+        rows = [row(t1 - 90000, 5.0), row(t1 - 7300, 5.0), row(t1 - 3700, 5.2), row(t1 - 3000, 5.2),
+                row(t1 - 100, 6.2), row(t1, 0.0)]
+        out = _tab(f"els.x={{v:rainHourly({json.dumps(rows)})}}")["x"]["v"]
+        expected = [0] * 24
+        expected[22], expected[23] = 0.2, 1.0  # reset step (6.2 -> 0.0) counts 0; row older than 24 h is only the baseline
+        self.assertEqual(len(out), 24)
+        for got, want in zip(out, expected):
+            self.assertAlmostEqual(got, want)
+        self.assertEqual(_tab('els.x={v:rainHourly([[1,2,3]])}')["x"]["v"], [0] * 24)
+
+    def test_wave_tide_24h_axis_newest_at_right(self):
+        e = _overview()
+        wave = e["ov-wave"]["innerHTML"]
+        self.assertIn('cx="390.0"', wave)  # newest sample on the right edge
+        self.assertIn("<path", wave)  # joined by a line
+        self.assertGreater(wave.count("<circle"), 10)  # a point per record
+        self.assertIn(">now<", wave)
+
+    def test_current_steps_one_depth_every_n_seconds(self):
+        bins = [{"depth": d, "speed_kts": sp, "dir_deg": dr} for d, sp, dr in ((5, 0.2, 10), (15, 0.3, 143), (25, 0.4, 200))]
+        cur = {"age_seconds": 2.0, "latest": {"bins": bins, "rose": {"surface": {"depth": 5, "speed": 0.2, "direction": 10}}}}
+        for ms, want in ((0, "5 m: 0.2 kts → 10°"), (10000, "15 m: 0.3 kts → 143°"), (25000, "25 m: 0.4 kts → 200°"),
+                         (30000, "5 m: 0.2 kts → 10°")):
+            html = _tab(f"Date.now=()=>{ms};renderOverview()", {"current": cur, "display": {"current_slice_seconds": 10}},
+                        hist24=_HIST)["ov-cur"]["innerHTML"]
+            self.assertIn(want, html, ms)
+            self.assertIn('r="6"', html)  # highlighted profile point
+        html = _tab("Date.now=()=>4000;renderOverview()", {"current": cur, "display": {"current_slice_seconds": 2}},
+                    hist24=_HIST)["ov-cur"]["innerHTML"]
+        self.assertIn("25 m", html)  # slice 4000/2000 = 2 -> third depth
 
     def test_no_state_renders(self):
         script = re.findall(r"<script>(.*?)</script>", MODERN_HTML, re.S)[0]
-        out = json.loads(_node_run(_OVERVIEW_STUB + script + "\nstate=null;hist=null;renderOverview();console.log(JSON.stringify(els));"))
+        out = json.loads(_node_run(_OVERVIEW_STUB + script + "\nstate=null;hist24=null;renderOverview();console.log(JSON.stringify(els));"))
         self.assertEqual(out["sources-chip"]["textContent"], "0/4 sources live")
         self.assertIn("NO DATA", out["health"]["innerHTML"])
 
-    def test_light_theme_uses_variables_only(self):
-        self.assertIn(':root[data-theme="light"]', MODERN_HTML)
-        self.assertNotRegex(re.findall(r"<style>(.*?)</style>", MODERN_HTML, re.S)[0].split(":root[data-theme")[1], r"#0b1220")
+    def test_brand_light_default_dark_optional(self):
+        css = re.findall(r"<style>(.*?)</style>", MODERN_HTML, re.S)[0]
+        root = css.split(':root[data-theme="dark"]')[0]
+        for c in ("--bg:#EDEDEE", "--panel:#FFFFFF", "--text:#0B2D71"):
+            self.assertIn(c, root)
+        self.assertNotIn("#0b1220", root)
+        self.assertIn("border-bottom:4px solid #E21836", css)  # navy header red bar
+        self.assertIn("setTheme(saved==='dark'?'dark':'light')", MODERN_HTML)
 
 
 _HIST24 = {"window_s": 86400, "weather": [[1000.0 + 600 * i, 8.0 + i % 5, 6.0, 9.0, 7.0, (i * 25) % 360, 200.0, 1008 + i % 3, 29 + i % 2, 60 + i % 4]
                                           for i in range(144)]}
-WEATHER_IDS = ("w-wind", "w-rose1", "w-rose2", "w-trend-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum", "w-rain")
+WEATHER_IDS = ("w-i1", "w-i2", "w-i3", "w-wind", "w-rose1", "w-rose2", "w-trend-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum", "w-rain")
 
 
 class WeatherRender(unittest.TestCase):
@@ -280,6 +380,8 @@ class WeatherRender(unittest.TestCase):
         for i in ("w-trend-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum"):
             self.assertIn("<path", e[i]["innerHTML"], i)
         self.assertIn("rapid fall", e["w-trend-pressure"]["innerHTML"])
+        self.assertEqual(e["w-i1"]["innerHTML"].count("<svg"), 2)  # compass + speed dial
+        self.assertEqual(e["w-i3"]["innerHTML"].count("<svg"), 3)  # baro, thermometer, humidity
         self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
 
     def test_stale_greyed(self):
@@ -302,7 +404,7 @@ class WeatherRender(unittest.TestCase):
             self.assertNotRegex(json.dumps(e), r"NaN|undefined")
 
 
-WAVES_IDS = ("v-now", "v-trend-h", "v-trend-period", "v-trend-dir", "v-tide-level", "v-tide-temp", "v-tide-cond")
+WAVES_IDS = ("v-i-level", "v-i-temp", "v-i-cond", "v-now", "v-trend-h", "v-trend-period", "v-trend-dir", "v-tide-level", "v-tide-temp", "v-tide-cond")
 
 
 class WavesRender(unittest.TestCase):
@@ -325,6 +427,9 @@ class WavesRender(unittest.TestCase):
         self.assertIn("Hs 1.6/1.5 m", e["v-now"]["innerHTML"])
         self.assertIn("stroke-dasharray", e["v-trend-h"]["innerHTML"])
         self.assertIn("Peak dir", e["v-now"]["innerHTML"])
+        self.assertIn("Chart Datum", e["v-i-level"]["innerHTML"])
+        self.assertIn("<svg", e["v-i-temp"]["innerHTML"])
+        self.assertIn("mS/cm", e["v-i-cond"]["innerHTML"])
         self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
 
     def test_stale_greyed(self):
@@ -336,14 +441,14 @@ class WavesRender(unittest.TestCase):
     def test_missing_shows_dash(self):
         e = self.run_waves({"limits": None}, drop=("wave_tide",))
         self.assertIn("\u2014", e["v-now"]["innerHTML"])
-        for i in WAVES_IDS[1:]:
+        for i in WAVES_IDS[4:]:
             self.assertIn("No history yet", e[i]["innerHTML"], i)
         self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
 
     def test_empty_history(self):
         wt = {"age_seconds": 3.0, "latest_wave": None, "latest_tide": None, "wave_history": [], "tide_history": []}
         e = self.run_waves({"wave_tide": wt})
-        for i in WAVES_IDS[1:]:
+        for i in WAVES_IDS[4:]:
             self.assertIn("No history yet", e[i]["innerHTML"], i)
 
     def test_no_tide_sensor_depth_no_level_curve(self):
@@ -352,7 +457,7 @@ class WavesRender(unittest.TestCase):
         self.assertIn("<path", e["v-tide-temp"]["innerHTML"])
 
 
-CURRENT_IDS = ("c-levels", "c-profile", "c-arrows", "c-trend")
+CURRENT_IDS = ("c-roses", "c-levels", "c-profile", "c-arrows", "c-trend")
 _CURLIM = {"overall": "amber", "items": [{"key": "CurrentSpeedLimit", "label": "Current", "unit": "kts", "value": 1.3,
                                            "limit": 1.5, "status": "amber"}]}
 
@@ -369,8 +474,10 @@ class CurrentRender(unittest.TestCase):
     def test_full_render(self):
         e = self.run_current()
         for i in CURRENT_IDS:
-            self.assertEqual(e[i]["className"], "tile s" + ("6" if i == "c-trend" else "2"), i)
+            self.assertEqual(e[i]["className"], "tile s" + ("6" if i in ("c-trend", "c-roses") else "2"), i)
         self.assertEqual(e["c-levels"]["innerHTML"].count("<svg"), 3)
+        self.assertEqual(e["c-roses"]["innerHTML"].count("<svg"), 3)  # desktop current roses
+        self.assertIn("below CD", e["c-roses"]["innerHTML"])
         self.assertIn("s-amber", e["c-levels"]["innerHTML"])
         self.assertIn("Surface 1.3/1.5 kts", e["c-levels"]["innerHTML"])
         # 30 bins: one arrow per bin; surface, mid, deep highlighted in the profile
@@ -428,8 +535,9 @@ class MotionRender(unittest.TestCase):
         self.assertIn("s-red", now); self.assertIn("s-amber", now)
         self.assertRegex(now, r"SETTLED|NOT SETTLED")
         self.assertIn("Pitch 3.5/3 deg", now)
-        self.assertEqual(e["m-dials"]["innerHTML"].count("<svg"), 2)
-        self.assertEqual(e["m-dials"]["innerHTML"].count('stroke="var(--red)"'), 4)  # two red sectors per dial
+        self.assertEqual(e["m-dials"]["innerHTML"].count("<svg"), 3)  # pitch + roll clinometer, heave tank
+        self.assertIn("Pitch Clinometer", e["m-dials"]["innerHTML"])
+        self.assertIn('fill="var(--red)"', e["m-dials"]["innerHTML"])  # needle coloured by limit status
         self.assertIn("CAP 437 MAXIMA", e["m-cap"]["innerHTML"])
         self.assertIn("Roll max", e["m-cap"]["innerHTML"])
         for i in ("m-trend-incl", "m-trend-heave"):
@@ -477,6 +585,7 @@ class DemoIni(unittest.TestCase):
         self.assertEqual(by_name["Current_Source"].source_type, "file")
         self.assertEqual(by_name["Motion_Source"].source_type, "file")
         self.assertIn("demo", (ROOT / "config" / "metrtgen2_demo.ini").read_text().splitlines()[0].lower())
+        self.assertEqual(settings.demo.seed_history_hours, 24)
 
 
 class DesktopButton(unittest.TestCase):

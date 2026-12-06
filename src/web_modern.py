@@ -1,68 +1,119 @@
 """Modern web app served at / (PHASE3_DESIGN §1-§3): header, tabs, theme, MetOcean Overview."""
+from web_dashboard import WEB_DASHBOARD_HTML
 
-MODERN_HTML = r"""<!doctype html>
+# Desktop-faithful SVG instruments are lifted verbatim from the Classic page script (one copy, Classic unchanged).
+_WIDGET_NAMES = ("RAMP", "clamp", "pt", "p2", "line", "label", "face", "needle", "compass", "ramp", "speedDial",
+                 "baroDial", "vscale", "finite", "waterLevelGauge", "conductivityDial", "CUR_COLORS", "txt",
+                 "curCaption", "curRose", "motionDial", "motionTank")
+
+
+def _widgets_js() -> str:
+    lines, out = WEB_DASHBOARD_HTML.split("<script>")[1].split("\n"), []
+    for name in _WIDGET_NAMES:
+        start = next(n for n, l in enumerate(lines) if l.startswith((f"function {name}(", f"const {name}=")))
+        end = start
+        if lines[start].endswith("{"):
+            end = next(n for n in range(start, len(lines)) if lines[n] == "}")
+        out += lines[start:end + 1]
+    return "\n".join(out)
+
+
+_TEMPLATE = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MetOcean Overview</title>
 <style>
-:root{--bg:#0b1220;--panel:#121c2f;--text:#e6ebf4;--muted:#8a97ad;--line:#22304a;--accent:#009DD9;--navy:#0B2D71;--red:#E21836;--amber:#FAAB18;--green:#769231}
-:root[data-theme="light"]{--bg:#f2f4f8;--panel:#ffffff;--text:#13203a;--muted:#5d6b84;--line:#d3d9e4;--amber:#B87500;--green:#5E7525}
+:root{--bg:#EDEDEE;--panel:#FFFFFF;--text:#0B2D71;--muted:#6B6D6F;--line:#DBDCDD;--accent:#009DD9;--s2:#FAAB18;--navy:#0B2D71;--red:#E21836;--amber:#B87500;--green:#5E7525}
+:root[data-theme="dark"]{--bg:#0b1220;--panel:#121c2f;--text:#e6ebf4;--muted:#8a97ad;--line:#22304a;--amber:#FAAB18;--green:#769231}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",system-ui,sans-serif}
-header{display:flex;align-items:center;gap:18px;padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
-header h1{margin:0;font-size:20px;flex:1}
-#clock{color:var(--muted);font-variant-numeric:tabular-nums}
-#sources-chip{padding:2px 10px;border:1px solid var(--line);border-radius:12px;color:var(--muted)}
+header{display:flex;align-items:center;gap:18px;padding:5px 20px;background:#0B2D71;color:#fff;border-bottom:4px solid #E21836}
+header h1{margin:0;font-size:20px;flex:1;letter-spacing:.02em}
+header button,header a.link{color:#fff;border-color:rgba(255,255,255,.45)}
+#clock{color:#C9D3E8;font-variant-numeric:tabular-nums}
+#sources-chip{padding:2px 10px;border:1px solid rgba(255,255,255,.45);border-radius:12px;color:#C9D3E8}
 button,a.link{background:none;border:1px solid var(--line);color:var(--text);border-radius:4px;padding:4px 10px;font:inherit;cursor:pointer;text-decoration:none}
-nav{display:flex;gap:4px;padding:8px 20px 0;border-bottom:1px solid var(--line)}
-nav button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:8px 18px;color:var(--muted)}
-nav button.active{color:var(--text);border-bottom-color:var(--red)}
+nav{display:flex;gap:4px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+nav button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:5px 18px;color:var(--muted)}
+nav button.active{color:var(--text);font-weight:700;border-bottom-color:var(--red)}
 html,body{height:100%}
 body{display:flex;flex-direction:column;overflow:hidden}
 main{padding:20px;flex:1;min-height:0}
 main[hidden]{display:none}
-main#overview:not([hidden]){display:flex;flex-direction:column;gap:12px;padding:12px 20px}
-#limits-strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:34px}
-#limits-strip:empty{display:none}
+main#overview:not([hidden]){display:flex;flex-direction:column;gap:6px;padding:6px 12px}
+#ov-top{display:flex;flex-direction:column;gap:3px}
+#limits-strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#limits-strip:empty,#health:empty{display:none}
 .chip{padding:3px 12px;border:1px solid var(--line);border-radius:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .chip.s-green{border-color:var(--green);color:var(--green)}.chip.s-amber{border-color:var(--amber);color:var(--amber)}
 .chip.s-red{border-color:var(--red);color:var(--red)}.chip.s-unknown{color:var(--muted)}
 .chip.badge{font-weight:700;color:#fff;border:0}
 .badge.s-green{background:var(--green)}.badge.s-amber{background:var(--amber);color:#13203a}.badge.s-red{background:var(--red)}.badge.s-unknown{background:var(--muted)}
-#cards{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr 1fr;gap:12px;flex:0 0 auto}
-.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;height:250px;overflow:hidden}
-.card h2{margin:0 0 8px;font-size:13px;letter-spacing:.08em;color:var(--muted);font-weight:600}
-.card.stale>*:not(h2):not(.stale-tag),.tile.stale>*:not(h2):not(.stale-tag){opacity:.35;filter:grayscale(1)}
+.tile.stale>*:not(h2):not(.stale-tag){opacity:.35;filter:grayscale(1)}
 .stale-tag{position:absolute;top:8px;right:12px;font-size:12px;font-weight:700;color:var(--amber)}
 .row{display:flex;align-items:center;gap:10px;margin:6px 0}
 .big{font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.1}
 .mid{font-size:22px;font-variant-numeric:tabular-nums}
 .unit{font-size:13px;color:var(--muted);margin-left:3px}
 .lbl{font-size:12px;color:var(--muted);min-width:56px}
+.inst{display:flex;align-items:center;justify-content:space-around;gap:10px;margin:4px 0}
+.iv svg{height:var(--ih,100px);width:auto;display:block}
+.iv{flex:none;text-align:center}
+:root[data-theme="dark"] .iv{background:#fff;border-radius:10px;padding:2px}
+main.pg{outline:none}
+.tile .inst{margin:8px 0}
 .tag{font-size:11px;font-weight:700;border:1px solid var(--accent);color:var(--accent);border-radius:3px;padding:0 4px;margin-left:6px}
 .arr{width:34px;height:34px;color:var(--accent);flex:none}
 .sub{font-size:13px;color:var(--muted)}
 .s-green{color:var(--green)}.s-amber{color:var(--amber)}.s-red{color:var(--red)}.s-unknown{color:var(--muted)}
-#trends{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.trend{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:0;display:flex;flex-direction:column}
-.trend h2{margin:0;font-size:13px;letter-spacing:.08em;color:var(--muted);font-weight:600}
-.trend .chart{flex:1;min-height:0}
-.trend svg{width:100%;height:100%;display:block}
-#range-toggle{position:absolute;top:6px;right:10px;padding:2px 10px}
-.card h2 .tag,.tile h2 .tag{letter-spacing:0}
-main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;align-content:start;overflow:auto;padding:12px 20px}
-.tile{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;min-width:0;overflow:hidden}
+.tile h2 .tag{letter-spacing:0}
+main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;align-content:start;grid-auto-rows:max-content;overflow:auto;padding:12px 20px}
+.tile{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:0;overflow:hidden}
 .tile h2{margin:0 0 8px;font-size:13px;letter-spacing:.08em;color:var(--muted);font-weight:600}
 .s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}.s6{grid-column:span 6}
 .tile .chart{height:200px}.tile .chart.tall{height:260px}.tile .chart.xtall{height:440px}
 .tile .chart svg{width:100%;height:100%;display:block}
 .kv{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.kv td,.kv th{padding:4px 8px;text-align:right;border-bottom:1px solid var(--line)}.kv td:first-child,.kv th:first-child{text-align:left;color:var(--muted)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-#health{display:flex;gap:12px;flex:0 0 auto}
-#health .chip{flex:1;text-align:center;background:var(--panel)}
+#health{display:flex;gap:6px}
+#health .chip{padding:0 10px;font-size:13px;background:var(--panel)}
 #health .chip.stale{color:var(--muted);filter:grayscale(1)}
+#ov-grid{flex:1;min-height:0;display:grid;grid-template-columns:37fr 63fr;gap:6px}
+#ov-wind{display:grid;grid-template-columns:1fr 1fr;gap:6px;min-height:0}
+#ov-right{display:grid;grid-template-rows:55fr 45fr;gap:6px;min-height:0;min-width:0}
+#ov-wx{display:grid;grid-template-columns:1fr 1.5fr;gap:6px;min-height:0}
+#ov-sea{display:grid;grid-template-columns:1.15fr 1.15fr 1.1fr;gap:6px;min-height:0}
+#ov-tables{display:grid;grid-template-columns:2.5fr 2.3fr 1.35fr 1.35fr;gap:6px}
+.pn{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 10px;min-height:0;min-width:0;overflow:hidden;display:flex;flex-direction:column;gap:3px}
+.pn h2{margin:0;text-align:center;font-size:15px;letter-spacing:.04em;font-weight:700;white-space:nowrap}
+.pn h2 .sub{display:block;font-size:12px;font-weight:400;letter-spacing:0;line-height:1.1}
+.pn.stale>*:not(h2):not(.stale-tag){opacity:.35;filter:grayscale(1)}
+.pn .stale-tag{top:5px}
+.fig{position:relative;flex:1 1 0;min-height:0;min-width:0}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+:root[data-theme="dark"] .fig svg{background:#fff;border-radius:8px}
+.row2{flex:1;min-height:0;display:flex;gap:6px}
+.ctr{display:flex;flex-direction:column;align-items:center;gap:1px;font-size:clamp(14px,1vw,19px);font-weight:600}
+.duo{display:flex;justify-content:space-around;gap:6px}
+.sc{flex:1 1 0;display:flex;flex-direction:column;gap:3px;min-width:0;min-height:0;align-items:stretch}
+.hd{display:flex;justify-content:space-around;align-items:baseline;gap:8px;font-weight:600;white-space:nowrap}
+.hd small{font-size:13px;font-weight:600;margin-right:4px}
+.hd .hv{font-size:clamp(18px,1.3vw,26px);font-variant-numeric:tabular-nums}
+.vl small{font-size:12px;font-weight:400}.vl{white-space:nowrap}
+.vbx{display:inline-block;min-width:64px;text-align:center;padding:1px 8px;border:1px solid var(--muted);border-radius:3px;font-size:clamp(18px,1.25vw,24px);font-weight:600;font-variant-numeric:tabular-nums;background:var(--panel)}
+.vbx.s-green,.vbx.s-amber,.vbx.s-red{border-color:currentColor}
+.vbx .unit{font-size:14px}
+.vc{text-align:center}
+.tend{text-align:center;font-size:16px;font-weight:600;color:var(--muted)}
+.cap{text-align:center;font-size:15px;font-variant-numeric:tabular-nums}.cap small{display:block;font-size:12px;color:var(--muted)}
+.tb{padding-bottom:4px}
+.tb h2{overflow:hidden;text-overflow:ellipsis;font-size:clamp(11px,.73vw,14px);font-weight:600;text-align:left}
+.ot{width:100%;border-collapse:collapse;font-size:clamp(11px,.73vw,14px);font-variant-numeric:tabular-nums;table-layout:auto}
+.ot td{border:1px solid var(--line);padding:2px 6px;white-space:nowrap}
+@media(max-width:1600px){.vl small{display:none}}
+.ot td.v{text-align:right;font-weight:600}
 </style>
 </head>
 <body>
@@ -81,31 +132,30 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 <button type="button" data-tab="motion">Motion</button>
 </nav>
 <main id="overview">
-<div id="limits-strip"></div>
-<div id="cards">
-<section class="card" id="card-wind"></section>
-<section class="card" id="card-sea"></section>
-<section class="card" id="card-weather"></section>
-<section class="card" id="card-motion"></section>
-<section class="card" id="card-current"></section>
+<div id="ov-top"><div id="limits-strip"></div><div id="health"></div></div>
+<div id="ov-grid">
+<div id="ov-wind"><section class="pn" id="ov-a1"></section><section class="pn" id="ov-a2"></section></div>
+<div id="ov-right">
+<div id="ov-wx"><section class="pn" id="ov-baro"></section><section class="pn" id="ov-env"></section></div>
+<div id="ov-sea"><section class="pn" id="ov-wave"></section><section class="pn" id="ov-tide"></section><section class="pn" id="ov-cur"></section></div>
 </div>
-<div id="trends">
-<div class="trend"><h2>WIND TREND (kts)</h2><button type="button" id="range-toggle">3 h</button><div class="chart" id="trend-wind"></div></div>
-<div class="trend"><h2>WAVE TREND (m)</h2><div class="chart" id="trend-sea"></div></div>
 </div>
-<div id="health"></div>
+<div id="ov-tables"><section class="pn tb" id="t-met"></section><section class="pn tb" id="t-wave"></section><section class="pn tb" id="t-tide"></section><section class="pn tb" id="t-cur"></section></div>
 </main>
 <main id="weather" class="pg" hidden>
+<section id="w-i1"></section><section id="w-i2"></section><section id="w-i3"></section>
 <section id="w-wind"></section><section id="w-rose1"></section><section id="w-rose2"></section>
 <section id="w-trend-wind"></section><section id="w-trend-pressure"></section>
 <section id="w-trend-temp"></section><section id="w-trend-hum"></section><section id="w-rain"></section>
 </main>
 <main id="waves" class="pg" hidden>
+<section id="v-i-level"></section><section id="v-i-temp"></section><section id="v-i-cond"></section>
 <section id="v-now"></section><section id="v-trend-h"></section>
 <section id="v-trend-period"></section><section id="v-trend-dir"></section><section id="v-tide-level"></section>
 <section id="v-tide-temp"></section><section id="v-tide-cond"></section>
 </main>
 <main id="current" class="pg" hidden>
+<section id="c-roses"></section>
 <section id="c-levels"></section><section id="c-profile"></section><section id="c-arrows"></section><section id="c-trend"></section>
 </main>
 <main id="motion" class="pg" hidden>
@@ -113,6 +163,7 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 <section id="m-trend-incl"></section><section id="m-trend-heave"></section><section id="m-stats"></section>
 </main>
 <script>
+/*WIDGETS*/
 const TABS=['overview','weather','waves','current','motion'];
 function setTheme(name){document.documentElement.dataset.theme=name;try{localStorage.setItem('theme',name);}catch(e){}}
 function setTab(){
@@ -126,7 +177,7 @@ function tick(){
   document.getElementById('clock').textContent=
     `${p(now.getUTCHours())}:${p(now.getUTCMinutes())} UTC (${p(now.getHours())}:${p(now.getMinutes())} local)`;
 }
-let state=null,hist=null,hist24=null,range='3h',tab='overview';
+let state=null,hist24=null,tab='overview';
 const SRC={met:['Met',x=>x.data_age_seconds],wave_tide:['Wave/Tide',x=>x.wave_tide&&x.wave_tide.age_seconds],
   current:['Current',x=>x.current&&x.current.age_seconds],motion:['Motion',x=>x.motion&&x.motion.age_seconds]};
 const esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -137,6 +188,20 @@ const val=(v,d,u)=>`<span>${fmt(v,d)}</span>${u&&fin(v)?`<span class="unit">${u}
 const arrow=dir=>fin(dir)?`<svg class="arr" viewBox="-12 -12 24 24" style="transform:rotate(${dir}deg)"><path d="M0-10L6 8L0 4L-6 8Z" fill="currentColor"/></svg>`:'';
 const field=(rec,name)=>{const f=rec&&rec.fields.find(f=>f.name.toLowerCase()===name.toLowerCase());return f&&fin(f.value)?f.value:null;};
 function stat(s,key){const it=s.limits&&s.limits.items.find(i=>i.key===key);return it?it.status:'';}
+const fresh=(s,src)=>!(s.stale&&s.stale[src]);
+const iv=(svg,h)=>`<div class="iv" style="--ih:${h}px">${svg}</div>`;
+const stCol=(st,d)=>({red:'var(--red)',amber:'var(--s2)',green:'var(--green)'}[st]||d);
+const lvl=s=>{const wt=s.wave_tide,tide=wt&&wt.latest_tide,depth=tide&&tide.fields.find(f=>f.name==='Depth');
+  return depth&&fin(depth.value)&&fin(s.tide_sensor_depth)&&!(s.stale&&s.stale.wave_tide)?depth.value-s.tide_sensor_depth:null;};
+function smaxOf(s){
+  const c=s.current,bins=((c&&c.latest&&c.latest.bins)||[]).map(b=>b.speed_kts),hr=((c&&c.history)||[]).flatMap(r=>[r[1],r[3],r[5]]);
+  const p=Math.max(0,...bins.concat(hr).filter(fin));return p<=2?2:Math.ceil(p);
+}
+function weatherInst(w,fr,h){return iv(baroDial(w.pressure,fr),h)+iv(vscale(w.temperature,0,50,10,'#E5601F','#E21836',true),h)+iv(vscale(w.humidity,0,100,20,'#009DD9','#0066B2',false),h);}
+function motionInst(s,lat,h){
+  const fr=fresh(s,'motion'),v=k=>lat?lat[k]:null;
+  return iv(motionDial('Pitch Clinometer',v('pitch'),!fr,stCol(stat(s,'PitchLimit'),'#E21836')),h)+iv(motionDial('Roll Clinometer',v('roll'),!fr,stCol(stat(s,'RollLimit'),'#3B3D40')),h)+iv(motionTank(v('heave'),!fr),h);
+}
 function card(id,title,s,src,body,cls){
   const stale=s.stale&&s.stale[src],age=SRC[src][1](s),el=document.getElementById(id);
   el.className=(cls||'card')+(stale?' stale':'');
@@ -155,64 +220,121 @@ function windRow(name,sub,spd,gust,dir){
 function tendText(t){
   return t.state==='building'||!t.state?'building…':t.rapid_fall?'↓↓ rapid fall':{rising:'↑ rising',falling:'↓ falling',steady:'→ steady'}[t.state];
 }
-function renderCards(s){
-  const w=s.weather||{},wt=s.wave_tide,wave=wt&&wt.latest_wave,tide=wt&&wt.latest_tide,m=s.motion||{},lat=m.latest,cap=m.cap437;
-  card('card-wind','WIND',s,'met',windRow('Anemometer 1','Starboard',w.wind_speed_1,w.wind_gust_1,w.wind_direction_1)+
-    windRow('Anemometer 2','Port',w.wind_speed_2,w.wind_gust_2,w.wind_direction_2));
-  const pk=field(wave,'PeakDirection');
-  card('card-sea','SEA STATE',s,'wave_tide',
-    `<div class="row"><span class="lbl">Hs</span><span class="big s-${stat(s,'HsLimit')}">${val(field(wave,'SigWaveHeight'),2,'m')}</span></div>`+
-    `<div class="row"><span class="lbl">Hmax</span><span class="big s-${stat(s,'HmaxLimit')}">${val(field(wave,'MaxWaveHeight'),2,'m')}</span></div>`+
-    `<div class="row"><span class="lbl">Tp</span><span class="mid">${val(field(wave,'SpecPeakPeriod'),1,'s')}</span></div>`+
-    `<div class="row"><span class="lbl">Peak dir</span>${arrow(fin(pk)?pk+180:null)}<span class="mid">${fmt(pk,0)}°</span><span class="sub">from</span></div>`);
-  const t=s.pressure_tendency||{state:'building'},rf=t.rapid_fall,tend=tendText(t);
-  card('card-weather','WEATHER',s,'met',
-    `<div class="row"><span class="big">${val(w.pressure,1,'hPa')}</span></div>`+
-    `<div class="row"><span class="mid ${rf?'s-amber':''}">${tend}</span><span class="sub">${fin(t.delta_hpa)?fmt(t.delta_hpa,1)+' hPa / 3 h':''}</span></div>`+
-    `<div class="row"><span class="lbl">Temp</span><span class="mid">${val(w.temperature,1,'°C')}</span></div>`+
-    `<div class="row"><span class="lbl">Humidity</span><span class="mid">${val(w.humidity,0,'%')}</span></div>`);
-  const mr=(l,k,v,c)=>`<div class="row"><span class="lbl">${l}</span><span class="big s-${stat(s,k)}">${val(v,2,c)}</span></div>`;
-  card('card-motion','TANKER MOTION',s,'motion',
-    mr('Pitch','PitchLimit',lat&&lat.pitch,'°')+mr('Roll','RollLimit',lat&&lat.roll,'°')+mr('Heave','HeaveLimit',lat&&lat.heave,'m')+
-    `<div class="sub">${cap?`CAP 437 max · Roll ${fmt(cap.roll_max,2)} · Pitch ${fmt(cap.pitch_max,2)} · Heave ${fmt(cap.max_heave,2)}`:'CAP 437 —'}</div>`);
-  const cur=s.current&&s.current.latest,sf=cur&&cur.rose&&cur.rose.surface;
-  const depth=tide&&tide.fields.find(f=>f.name==='Depth'),lvl=depth&&fin(depth.value)&&fin(s.tide_sensor_depth)&&!(s.stale&&s.stale.wave_tide)?depth.value-s.tide_sensor_depth:null;
-  card('card-current','CURRENT / TIDE',s,'current',
-    `<div class="row"><span class="lbl">Surface</span>${arrow(sf&&fin(sf.direction)?sf.direction:null)}<span class="big s-${stat(s,'CurrentSpeedLimit')}">${val(sf&&sf.speed,2,'kts')}</span></div>`+
-    `<div class="sub">to ${fmt(sf&&sf.direction,0)}°</div>`+
-    `<div class="row"><span class="lbl">Water level</span><span class="mid">${val(lvl,2,'m')}</span></div><div class="sub">above chart datum</div>`);
+const fig=(svg,f)=>`<div class="fig"${f?` style="flex-grow:${f}"`:''}>${svg}</div>`;
+const ctr=(label,color,html,cls)=>`<div class="ctr"><span class="vl" style="color:${color}">${label}</span><span class="vbx${cls||''}">${html}</span></div>`;
+const vc=(html,color)=>`<div class="vc"><span class="vbx" style="color:${color}">${html}</span></div>`;
+const sc=(s,k)=>{const t=stat(s,k);return t&&t!=='unknown'?' s-'+t:'';};
+const vu=(v,d,u)=>fin(v)?fmt(v,d)+' '+u:'\u2014';
+const utc=iso=>iso&&isFinite(Date.parse(iso))?new Date(iso).toISOString().slice(11,19)+' UTC':'\u2014';
+function anem(i,s,w,fm){
+  const dir=w['wind_direction_'+i],spd=w['wind_speed_'+i],gu=w['wind_gust_'+i];
+  card('ov-a'+i,`ANEMOMETER ${i}<span class="sub">${i===1?'Starboard':'Port'}</span>`,s,'met',
+    fig(compass(dir,fm),1.5)+ctr('Wind Direction<span class="tag">REL</span>&nbsp;<small>from</small>','#0066B2',val(dir,0,'\u00b0'))+
+    fig(halfDial(spd,gu,fm))+`<div class="duo">${ctr('Wind Speed','#0066B2',val(spd,1,'kts'),sc(s,'WindSpeedLimit'))}${ctr('Wind Gust','var(--red)',val(gu,1,'kts'),sc(s,'WindGustLimit'))}</div>`,'pn');
 }
-// rows: [t, v...]; series: [{i,color,dash}]; limits: [{v,color}]
-function chart(rows,series,lims,windowS){
-  const W=900,H=560,L=44,R=10,T=10,B=24;
-  const pts=rows.filter(r=>fin(r[0])),t1=pts.length?pts[pts.length-1][0]:0,t0=t1-windowS;
-  let max=Math.max(...lims.map(l=>l.v*1.05),...pts.flatMap(r=>series.map(x=>r[x.i]).filter(fin)),1);
-  max=Math.ceil(max);
-  const X=t=>L+(t-t0)/windowS*(W-L-R),Y=v=>T+(1-v/max)*(H-T-B);
-  let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
-  for(let k=0;k<=4;k++){const v=max*k/4,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L-6}" y="${y+4}" text-anchor="end" font-size="12" fill="var(--muted)">${v.toFixed(max<8?1:0)}</text>`;}
-  const hrs=windowS/3600,step=hrs>6?6:1;
-  for(let h=0;h<=hrs;h+=step){const x=X(t1-h*3600);g+=`<text x="${x}" y="${H-6}" text-anchor="${h===0?'end':h===hrs?'start':'middle'}" font-size="12" fill="var(--muted)">${h===0?'now':'-'+h+' h'}</text>`;}
-  lims.forEach(l=>{g+=`<line x1="${L}" x2="${W-R}" y1="${Y(l.v)}" y2="${Y(l.v)}" stroke="${l.color}" stroke-dasharray="6 4" stroke-width="1.5"/>`;});
-  series.forEach(x=>{
-    const d=pts.filter(r=>fin(r[x.i])&&r[0]>=t0).map((r,n)=>(n?'L':'M')+X(r[0]).toFixed(1)+' '+Y(r[x.i]).toFixed(1)).join('');
-    g+=d?`<path d="${d}" fill="none" stroke="${x.color}" stroke-width="2"/>`:'';
-  });
-  if(!pts.length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No history yet</text>`;
-  g+=`<text x="${L+8}" y="${T+14}" font-size="12" fill="var(--muted)">${series.map(x=>x.name).join(' / ')}</text>`;
+// pairs [label,text]; cols 2 fills column-major like the desktop table
+function table(id,title,at,s,src,pairs,cols){
+  const n=Math.ceil(pairs.length/cols);let rows='';
+  for(let r=0;r<n;r++)rows+='<tr>'+[...Array(cols).keys()].map(c=>{const p=pairs[r+c*n];return p?`<td>${p[0]}</td><td class="v">${p[1]}</td>`:'<td></td><td></td>';}).join('')+'</tr>';
+  card(id,`${title}${at?' at '+at:''}`,s,src,`<table class="ot">${rows}</table>`,'pn tb');
+}
+function minuteMet(rows){
+  const last=rows.length?rows[rows.length-1][0]:null,r=rows.filter(x=>fin(x[0])&&x[0]>last-60);
+  const avg=i=>{const v=r.map(x=>x[i]).filter(fin);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null;};
+  const mx=i=>{const v=r.map(x=>x[i]).filter(fin);return v.length?Math.max(...v):null;};
+  const dir=i=>{const v=r.map(x=>x[i]).filter(fin);if(!v.length)return null;const R=Math.PI/180;
+    return (Math.atan2(v.reduce((a,b)=>a+Math.sin(b*R),0),v.reduce((a,b)=>a+Math.cos(b*R),0))/R+360)%360;};
+  return {t:last==null?null:utc(new Date(last*1000).toISOString()),s1:avg(1),s2:avg(2),g1:mx(3),g2:mx(4),d1:dir(5),d2:dir(6),p:avg(7),T:avg(8),h:avg(9)};
+}
+// 180 deg wind dial 0-60 kts; bands: 25-30 yellow, 30-40 orange, 40-60 red, rest neutral
+function halfDial(speed,gust,fresh,max=60){
+  const c=150,r=128,angle=v=>-90+180*clamp(v/max,0,1);
+  let g='<svg viewBox="0 0 300 172">';
+  [[0,25,'#C9CCD1'],[25,30,'#F2C500'],[30,40,'#E5601F'],[40,60,'#E21836']].forEach(([a,b,col])=>{
+    g+=`<path d="M${p2(pt(c,c,r,angle(a)))} A${r} ${r} 0 0 1 ${p2(pt(c,c,r,angle(b)))}" fill="none" stroke="${col}" stroke-width="14"/>`;});
+  for(let v=0;v<=max;v+=5){const maj=v%10===0;
+    g+=line(pt(c,c,r-10,angle(v)),pt(c,c,r-(maj?22:16),angle(v)),'#0B2D71',maj?2:1);
+    if(maj)g+=label(pt(c,c,r-38,angle(v)),v,13,'#6B6D6F',false);}
+  g+=label([150,166],'kts',12,'#6B6D6F',false);
+  if(fin(gust))g+=needle(c,c,angle(gust),r-14,3,fresh?'#E21836':'#FAAB18',0);
+  if(fin(speed))g+=needle(c,c,angle(speed),r-14,4,fresh?'#0066B2':'#FAAB18',0);
+  return g+`<circle cx="${c}" cy="${c}" r="6" fill="#6B6D6F"/></svg>`;
+}
+// hourly rain: 24 buckets ending at the newest row (last = newest hour); increase of the cumulative counter, a reset (negative step) counts 0
+function rainHourly(rows){
+  const r=rows.filter(x=>fin(x[0])&&fin(x[10])),out=new Array(24).fill(0);
+  if(!r.length)return out;
+  const t1=r[r.length-1][0];
+  for(let i=1;i<r.length;i++){const k=23-Math.floor((t1-r[i][0])/3600);if(k>=0&&k<24)out[k]+=Math.max(0,r[i][10]-r[i-1][10]);}
+  return out;
+}
+function rainBars(rows){
+  const v=rainHourly(rows),W=330,H=250,L=34,R=8,T=18,B=22,m=Math.max(1,Math.ceil(Math.max(...v))),bw=(W-L-R)/24,Y=x=>T+(1-x/m)*(H-T-B);
+  let g=`<svg viewBox="0 0 ${W} ${H}"><text x="${L}" y="11" font-size="12" fill="var(--muted)">mm/h · previous 24 h</text>`;
+  for(let k=0;k<=4;k++){const y=Y(m*k/4).toFixed(1);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L-5}" y="${(+y+4).toFixed(1)}" text-anchor="end" font-size="12" fill="var(--muted)">${+(m*k/4).toFixed(2)}</text>`;}
+  v.forEach((x,k)=>{if(x>0)g+=`<rect x="${(L+k*bw+1).toFixed(1)}" y="${Y(x).toFixed(1)}" width="${(bw-2).toFixed(1)}" height="${(Y(0)-Y(x)).toFixed(1)}" fill="#0066B2"/>`;});
+  [['-24 h',0,'start'],['-12 h',12,'middle'],['now',24,'end']].forEach(([t,k,a])=>{g+=`<text x="${(L+k*bw).toFixed(1)}" y="${H-5}" text-anchor="${a}" font-size="12" fill="var(--muted)">${t}</text>`;});
   return g+'</svg>';
 }
-function renderTrends(s,h){
-  const lim=k=>{const it=s.limits&&s.limits.items.find(i=>i.key===k);return it?[{v:it.limit,color:'var(--red)'}]:[];};
-  const win=h&&h.window_s||3*3600,mx=(a,b)=>fin(a)&&fin(b)?Math.max(a,b):fin(a)?a:fin(b)?b:null;
-  const wind=((h&&h.weather)||[]).map(r=>[r[0],mx(r[1],r[2]),mx(r[3],r[4])]);
-  document.getElementById('trend-wind').innerHTML=chart(wind,[{i:1,color:'var(--accent)',name:'Wind'},{i:2,color:'var(--amber)',name:'Gust'}],lim('WindSpeedLimit').concat(lim('WindGustLimit')),win);
-  document.getElementById('trend-sea').innerHTML=chart((h&&h.wave)||[],[{i:1,color:'var(--accent)',name:'Hs'},{i:2,color:'var(--amber)',name:'Hmax'}],lim('HsLimit').concat(lim('HmaxLimit')),win);
+const sliceIdx=(n,sec,ms)=>n?Math.floor(ms/1000/sec)%n:0;
+// speed (X) vs depth (Y) profile; row `act` is highlighted
+function curProfile(bins,act,smax){
+  const W=130,H=250,L=34,R=8,T=18,B=22,d0=bins.length?bins[0].depth:0,d1=bins.length?bins[bins.length-1].depth:1,every=Math.ceil(bins.length/6);
+  const X=v=>L+clamp(v/smax,0,1)*(W-L-R),Y=d=>T+(d1>d0?(d-d0)/(d1-d0):0.5)*(H-T-B);
+  let g=`<svg viewBox="0 0 ${W} ${H}"><text x="${L}" y="11" font-size="12" fill="var(--muted)">Depth (m) · kts</text>`;
+  if(!bins.length)return g+`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="14" fill="var(--muted)">—</text></svg>`;
+  for(let k=0;k<=2;k++)g+=`<line x1="${X(smax*k/2).toFixed(1)}" x2="${X(smax*k/2).toFixed(1)}" y1="${T}" y2="${H-B}" stroke="var(--line)"/><text x="${X(smax*k/2).toFixed(1)}" y="${H-6}" text-anchor="${['start','middle','end'][k]}" font-size="12" fill="var(--muted)">${+(smax*k/2).toFixed(1)}</text>`;
+  g+=`<polyline points="${bins.map(b=>X(b.speed_kts).toFixed(1)+','+Y(b.depth).toFixed(1)).join(' ')}" fill="none" stroke="#0066B2" stroke-width="2"/>`;
+  bins.forEach((b,n)=>{const y=Y(b.depth).toFixed(1),on=n===act;
+    g+=`<circle cx="${X(b.speed_kts).toFixed(1)}" cy="${y}" r="${on?6:2.5}" fill="${on?CUR_COLORS.surface:'#0066B2'}"/>`;
+    if(on||n%every===0&&Math.abs(n-act)>1)g+=`<text x="${L-5}" y="${(+y+4).toFixed(1)}" text-anchor="end" font-size="12" font-weight="${on?700:400}" fill="${on?CUR_COLORS.surface:'var(--muted)'}">${Math.round(b.depth)}</text>`;});
+  return g+'</svg>';
+}
+function renderPanels(s){
+  const w=s.weather||{},wt=s.wave_tide,wave=wt&&wt.latest_wave,tide=wt&&wt.latest_tide,fm=fresh(s,'met');
+  anem(1,s,w,fm);anem(2,s,w,fm);
+  const t=s.pressure_tendency||{state:'building'};
+  const wr24=(hist24&&hist24.weather)||[];
+  card('ov-baro','BAROMETRIC PRESSURE',s,'met',fig(baroDial(w.pressure,fm),1.3)+vc(val(w.pressure,1,'hPa'),'var(--text)')+
+    `<div class="tend ${t.rapid_fall?'s-amber':''}">${tendText(t)} ${fin(t.delta_hpa)?fmt(t.delta_hpa,1)+' hPa / 3 h':''}</div>`+
+    fig(chart2(wr24,[{i:7,color:'var(--accent)',name:'Pressure'}],{w:380,h:130,win:86400,now:1,leg:false}),.7),'pn');
+  card('ov-env','TEMPERATURE · HUMIDITY · RAINFALL',s,'met',`<div class="row2">`+
+    `<div class="sc" style="flex:.7">${fig(vscale(w.temperature,0,50,10,'#E5601F','#E21836',true))}${vc(val(w.temperature,1,'°C'),'var(--red)')}<div class="tend">temperature</div></div>`+
+    `<div class="sc" style="flex:.7">${fig(vscale(w.humidity,0,100,20,'#009DD9','#0066B2',false))}${vc(val(w.humidity,0,'%'),'#0066B2')}<div class="tend">humidity</div></div>`+
+    `<div class="sc" style="flex:1.9">${fig(rainBars(wr24))}${vc(val(w.rainfall,1,'mm'),'#0066B2')}<div class="tend">cumulative</div></div></div>`,'pn');
+  const at=r=>Date.parse(r.received_at)/1000,wr=(hist24&&hist24.wave)||[],hd=(l,c,v,k)=>`<span><small style="color:${c}">${l}</small><span class="hv ${stat(s,k)?'s-'+stat(s,k):''}">${vu(v,2,'m')}</span></span>`;
+  const tr=((wt&&wt.tide_history)||[]).map(r=>{const d=field(r,'Depth');return [at(r),fin(d)&&fin(s.tide_sensor_depth)?d-s.tide_sensor_depth:null];});
+  card('ov-wave','WAVE HEIGHT (m) · Hs / Hmax',s,'wave_tide',`<div class="hd">${hd('Hs','var(--accent)',field(wave,'SigWaveHeight'),'HsLimit')}${hd('Hmax','var(--s2)',field(wave,'MaxWaveHeight'),'HmaxLimit')}</div>`+
+    fig(chart2(wr,[{i:1,color:'var(--accent)',name:'Hs'},{i:2,color:'var(--s2)',name:'Hmax'}],
+    {w:400,h:260,min:0,win:86400,pts:1,now:1,leg:false,lims:limLines(s,['HsLimit','HmaxLimit'])})),'pn');
+  card('ov-tide','TIDE LEVEL (m above CD)',s,'wave_tide',`<div class="hd"><span><span class="hv">${vu(lvl(s),2,'m')}</span></span></div>`+
+    fig(chart2(tr,[{i:1,color:'var(--accent)',name:'Water level'}],{w:400,h:260,win:86400,pts:1,now:1,leg:false})),'pn');
+  const cur=s.current&&s.current.latest,rose=(cur&&cur.rose)||{},sf=rose.surface,tv=n=>field(tide,n);
+  const bins=((cur&&cur.bins)||[]).filter(b=>fin(b.depth)&&fin(b.speed_kts)).sort((a,b)=>a.depth-b.depth),
+    ai=sliceIdx(bins.length,(s.display&&s.display.current_slice_seconds)||10,Date.now()),ab=bins[ai],
+    act=ab?{depth:ab.depth,speed:ab.speed_kts,direction:ab.dir_deg}:sf;
+  card('ov-cur','CURRENT (TO) · DEPTH',s,'current',`<div class="row2">${fig(curProfile(bins,ai,smaxOf(s)),.6)}${fig(curRose('surface',act,smaxOf(s)),1)}</div>`+
+    `<div class="cap" style="color:${CUR_COLORS.surface}"><b>${act&&fin(act.depth)?Math.round(act.depth)+' m':'—'}: ${vu(act&&act.speed,1,'kts')} → ${fin(act&&act.direction)?fmt(act.direction,0)+'°':'—'}</b>`+
+    `<small>ADCP data at ${cur&&cur.record_time?esc(cur.record_time):utc(cur&&cur.received_at)}</small></div>`,'pn');
+  const m=minuteMet((hist24&&hist24.weather)||[]);
+  table('t-met','One-Minute Meteorology Summary',m.t,s,'met',[['Mean Wind Speed 1',vu(m.s1,1,'kts')],['Mean Wind Direction 1',vu(m.d1,0,'\u00b0')],['Maximum Wind Gust 1',vu(m.g1,1,'kts')],
+    ['Mean Temperature',vu(m.T,1,'\u00b0C')],['Mean Humidity',vu(m.h,0,'%')],['Mean Wind Speed 2',vu(m.s2,1,'kts')],['Mean Wind Direction 2',vu(m.d2,0,'\u00b0')],
+    ['Maximum Wind Gust 2',vu(m.g2,1,'kts')],['Mean Barometric Pressure',vu(m.p,0,'hPa')],['Accumulated Rainfall',vu(w.rainfall,1,'')]],2);
+  const wv=n=>field(wave,n);
+  table('t-wave','Wave Data',utc(wave&&wave.received_at),s,'wave_tide',[['Significant Wave Height',vu(wv('SigWaveHeight'),3,'m')],['Maximum Wave Height',vu(wv('MaxWaveHeight'),3,'m')],
+    ['Max Elev Above Mean',vu(wv('ETAMax'),3,'m')],['Min Elev Below Mean',vu(wv('ETAMin'),3,'m')],['Mean Period',vu(wv('MeanWavePeriod'),3,'s')],
+    ['Mean Zero Up-Xing Period',vu(wv('ZeroUpPeriod'),3,'s')],['Spectral Peak Period',vu(wv('SpecPeakPeriod'),3,'s')],['Peak Direction',vu(wv('PeakDirection'),0,'\u00b0')],
+    ['Peak Frequency',vu(wv('PeakFrequency'),3,'Hz')],['Mean Direction',vu(wv('MeanDirection'),0,'\u00b0')]],2);
+  table('t-tide','Tide / Misc Data',utc(tide&&tide.received_at),s,'wave_tide',[['Tide Above Datum',vu(lvl(s),2,'m')],['Mean Water Level',vu(tv('Depth'),2,'m')],
+    ['Sea Surface Temp',vu(tv('Temperature'),1,'\u00b0C')],['Mean Conductivity',vu(tv('Conductivity'),2,'mS/cm')],['Mean Turbidity',vu(tv('Turbidity'),2,'')]],1);
+  const rs=k=>rose[k];
+  table('t-cur','Surface Current',cur&&cur.record_time?esc(cur.record_time):utc(cur&&cur.received_at),s,'current',[['Current Speed',vu(sf&&sf.speed,2,'kts')],['Current Direction (to)',vu(sf&&sf.direction,0,'\u00b0')],
+    ['Mid Speed',vu(rs('middle')&&rs('middle').speed,2,'kts')],['Deep Speed',vu(rs('deepest')&&rs('deepest').speed,2,'kts')],['Sensor Temp',vu(cur&&cur.temperature,1,'\u00b0C')]],1);
 }
 // rows [t,...]; series [{i,color,name,dash}]; o {w,h,min,max,win,dots,lims:[{v,color}],bands:[[lo,hi,color]]}
 function chart2(rows,series,o){
   o=o||{};
-  const W=o.w||900,H=o.h||200,L=50,R=10,T=14,B=22,lims=o.lims||[],bands=o.bands||[];
+  const W=o.w||900,H=o.h||200,L=50,R=10,T=o.leg===false?8:26,B=22,lims=o.lims||[],bands=o.bands||[];
   const pts=rows.filter(r=>fin(r[0])),vals=pts.flatMap(r=>series.map(x=>r[x.i]).filter(fin));
   const ext=vals.concat(lims.map(l=>l.v),bands.flatMap(b=>[b[0],b[1]]).filter(fin));
   let lo=fin(o.min)?o.min:Math.min(...ext),hi=fin(o.max)?o.max:Math.max(...ext);
@@ -224,15 +346,15 @@ function chart2(rows,series,o){
   let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
   bands.forEach(b=>{const a=Y(Math.min(b[1],hi)),c=Y(Math.max(b[0],lo));if(c>a)g+=`<rect x="${L}" y="${a.toFixed(1)}" width="${W-L-R}" height="${(c-a).toFixed(1)}" fill="${b[2]}" opacity=".15"/>`;});
   for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)"/><text x="${L-6}" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="12" fill="var(--muted)">${v.toFixed(dec)}</text>`;}
-  for(let k=0;k<=4;k++){const t=t0+win*k/4;g+=`<text x="${X(t).toFixed(1)}" y="${H-5}" text-anchor="${k?k<4?'middle':'end':'start'}" font-size="12" fill="var(--muted)">${vals.length?new Date(t*1000).toISOString().slice(11,win<900?19:16):''}</text>`;}
+  for(let k=0;k<=4;k++){const t=t0+win*k/4;g+=`<text x="${X(t).toFixed(1)}" y="${H-5}" text-anchor="${k?k<4?'middle':'end':'start'}" font-size="12" fill="var(--muted)">${vals.length?o.now&&k===4?'now':new Date(t*1000).toISOString().slice(11,win<900?19:16):''}</text>`;}
   lims.forEach(l=>{g+=`<line x1="${L}" x2="${W-R}" y1="${Y(l.v).toFixed(1)}" y2="${Y(l.v).toFixed(1)}" stroke="${l.color}" stroke-dasharray="6 4" stroke-width="1.5"/>`;});
   series.forEach(x=>{
     const p=pts.filter(r=>fin(r[x.i])&&r[0]>=t0);
-    if(o.dots)g+=p.map(r=>`<circle cx="${X(r[0]).toFixed(1)}" cy="${Y(r[x.i]).toFixed(1)}" r="2.5" fill="${x.color}"/>`).join('');
-    else if(p.length)g+=`<path d="${p.map((r,n)=>(n?'L':'M')+X(r[0]).toFixed(1)+' '+Y(r[x.i]).toFixed(1)).join('')}" fill="none" stroke="${x.color}" stroke-width="2"${x.dash?` stroke-dasharray="${x.dash}"`:''}/>`;
+    if(p.length>1&&!o.dots)g+=`<path d="${p.map((r,n)=>(n?'L':'M')+X(r[0]).toFixed(1)+' '+Y(r[x.i]).toFixed(1)).join('')}" fill="none" stroke="${x.color}" stroke-width="2"${x.dash?` stroke-dasharray="${x.dash}"`:''}/>`;
+    if(o.dots||o.pts||p.length===1)g+=p.map(r=>`<circle cx="${X(r[0]).toFixed(1)}" cy="${Y(r[x.i]).toFixed(1)}" r="${o.pts?2:2.5}" fill="${x.color}"/>`).join('');
   });
   if(!vals.length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No history yet</text>`;
-  g+=`<text x="${L+8}" y="${T}" font-size="12">${series.map(x=>`<tspan fill="${x.color}">${x.name}</tspan>`).join(' / ')}</text>`;
+  if(o.leg!==false)g+=`<text x="${L+8}" y="14" font-size="12">${series.map(x=>`<tspan fill="${x.color}">${x.name}</tspan>`).join(' / ')}</text>`;
   return g+'</svg>';
 }
 // 16-sector frequency rose of directions (degrees, "from")
@@ -254,21 +376,27 @@ function limChip(s,key,lbl){
 function renderWeather(){
   const s=state||{},w=s.weather||{},rows=(hist24&&hist24.weather)||[],win=(hist24&&hist24.window_s)||86400;
   const dl=(a,b)=>fin(a)&&fin(b)?(a>=b?'+':'')+(a-b).toFixed(1):'—',ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`;
+  const fm=fresh(s,'met');
+  [1,2].forEach(i=>tile('w-i'+i,2,`ANEMOMETER ${i} · ${i===1?'STARBOARD':'PORT'}<span class="tag">REL</span>`,s,'met',
+    `<div class="inst">${iv(compass(w['wind_direction_'+i],fm),190)}${iv(speedDial(w['wind_speed_'+i],w['wind_gust_'+i],fm),190)}</div>`+
+    `<div class="row" style="justify-content:space-around"><span class="mid">${fmt(w['wind_direction_'+i],0)}° from</span><span class="mid" style="color:#0066B2">${val(w['wind_speed_'+i],1,'kts')}</span><span class="mid" style="color:var(--red)">Gust ${val(w['wind_gust_'+i],1,'kts')}</span></div>`));
+  tile('w-i3',2,'WEATHER STATION',s,'met',`<div class="inst">${weatherInst(w,fm,190)}</div>`+
+    `<div class="row" style="justify-content:space-around"><span class="mid">${val(w.pressure,1,'hPa')}</span><span class="mid">${val(w.temperature,1,'°C')}</span><span class="mid">${val(w.humidity,0,'%')}</span></div>`);
   tile('w-wind',2,'WIND · ANEMOMETER COMPARISON',s,'met',
     windRow('Anemometer 1','Starboard',w.wind_speed_1,w.wind_gust_1,w.wind_direction_1)+
     windRow('Anemometer 2','Port',w.wind_speed_2,w.wind_gust_2,w.wind_direction_2)+
     `<div class="sub">A1 − A2: speed ${dl(w.wind_speed_1,w.wind_speed_2)} kts · gust ${dl(w.wind_gust_1,w.wind_gust_2)} kts · dir ${dl(w.wind_direction_1,w.wind_direction_2)}°</div>`+
     `<div class="chips">${limChip(s,'WindSpeedLimit','Wind max')}${limChip(s,'WindGustLimit','Gust max')}</div>`);
   tile('w-rose1',2,'ANEMOMETER 1 ROSE · 24 h · FROM<span class="tag">REL</span>',s,'met',ch(rose(rows.map(r=>r[5]),'var(--accent)')));
-  tile('w-rose2',2,'ANEMOMETER 2 ROSE · 24 h · FROM<span class="tag">REL</span>',s,'met',ch(rose(rows.map(r=>r[6]),'var(--amber)')));
+  tile('w-rose2',2,'ANEMOMETER 2 ROSE · 24 h · FROM<span class="tag">REL</span>',s,'met',ch(rose(rows.map(r=>r[6]),'var(--s2)')));
   tile('w-trend-wind',3,'WIND SPEED / GUST (kts) · 24 h · solid A1, dashed A2',s,'met',ch(chart2(rows,
-    [{i:1,color:'var(--accent)',name:'Speed 1'},{i:2,color:'var(--accent)',name:'Speed 2',dash:'6 3'},{i:3,color:'var(--amber)',name:'Gust 1'},{i:4,color:'var(--amber)',name:'Gust 2',dash:'6 3'}],
+    [{i:1,color:'var(--accent)',name:'Speed 1'},{i:2,color:'var(--accent)',name:'Speed 2',dash:'6 3'},{i:3,color:'var(--s2)',name:'Gust 1'},{i:4,color:'var(--s2)',name:'Gust 2',dash:'6 3'}],
     {win,min:0,lims:limLines(s,['WindSpeedLimit','WindGustLimit'])}),'tall'));
   const t=s.pressure_tendency||{state:'building'};
   tile('w-trend-pressure',3,'PRESSURE (hPa) · 24 h',s,'met',
     `<div class="row"><span class="mid">${val(w.pressure,1,'hPa')}</span><span class="mid ${t.rapid_fall?'s-amber':''}">${tendText(t)}</span><span class="sub">${fin(t.delta_hpa)?fmt(t.delta_hpa,1)+' hPa / 3 h':''}</span></div>`+
     ch(chart2(rows,[{i:7,color:'var(--accent)',name:'Pressure'}],{win,h:170})));
-  tile('w-trend-temp',2,'TEMPERATURE (°C) · 24 h',s,'met',`<div class="row"><span class="mid">${val(w.temperature,1,'°C')}</span></div>`+ch(chart2(rows,[{i:8,color:'var(--amber)',name:'Temperature'}],{win,w:600,h:170})));
+  tile('w-trend-temp',2,'TEMPERATURE (°C) · 24 h',s,'met',`<div class="row"><span class="mid">${val(w.temperature,1,'°C')}</span></div>`+ch(chart2(rows,[{i:8,color:'var(--s2)',name:'Temperature'}],{win,w:600,h:170})));
   tile('w-trend-hum',2,'HUMIDITY (%) · 24 h',s,'met',`<div class="row"><span class="mid">${val(w.humidity,0,'%')}</span></div>`+ch(chart2(rows,[{i:9,color:'var(--accent)',name:'Humidity'}],{win,w:600,h:170,min:0,max:100})));
   tile('w-rain',2,'RAINFALL',s,'met',`<div class="row"><span class="big">${val(w.rainfall,1,'')}</span></div><div class="sub">Cumulative, as reported by the sensor. No history is kept for rainfall.</div>`);
 }
@@ -278,18 +406,25 @@ function renderWaves(){
   const tr=((wt&&wt.tide_history)||[]).map(r=>{const d=field(r,'Depth');return [at(r),fin(d)&&fin(s.tide_sensor_depth)?d-s.tide_sensor_depth:null,field(r,'Temperature'),field(r,'Conductivity')];});
   const pk=field(wave,'PeakDirection'),mn=field(wave,'MeanDirection'),dr=(l,d)=>`<div class="row"><span class="lbl">${l}</span>${arrow(fin(d)?d+180:null)}<span class="mid">${fmt(d,0)}°</span><span class="sub">from</span></div>`;
   const big=(l,k,v,u)=>`<div class="row"><span class="lbl">${l}</span><span class="big s-${stat(s,k)}">${val(v,2,u)}</span></div>`;
+  const fw=fresh(s,'wave_tide'),tide=wt&&wt.latest_tide,tv=n=>field(tide,n),lv=lvl(s);
+  tile('v-i-level',2,'WATER LEVEL / CHART DATUM',s,'wave_tide',`<div class="inst">${iv(waterLevelGauge(tv('Depth'),s.tide_sensor_depth,fw),200)}</div>`+
+    `<div class="row" style="justify-content:center"><span class="mid">${val(lv,2,'m')}</span><span class="sub">above chart datum</span></div>`);
+  tile('v-i-temp',2,'TIDE SENSOR TEMPERATURE',s,'wave_tide',`<div class="inst">${iv(vscale(tv('Temperature'),0,40,5,'#E5601F','#E21836',true),200)}</div>`+
+    `<div class="row" style="justify-content:center"><span class="mid">${val(tv('Temperature'),2,'°C')}</span></div>`);
+  tile('v-i-cond',2,'TIDE SENSOR CONDUCTIVITY',s,'wave_tide',`<div class="inst">${iv(conductivityDial(tv('Conductivity'),fw,0,60),200)}</div>`+
+    `<div class="row" style="justify-content:center"><span class="mid">${val(tv('Conductivity'),3,'mS/cm')}</span></div>`);
   tile('v-now',2,'SEA STATE',s,'wave_tide',big('Hs','HsLimit',field(wave,'SigWaveHeight'),'m')+big('Hmax','HmaxLimit',field(wave,'MaxWaveHeight'),'m')+
     `<div class="row"><span class="lbl">Tp</span><span class="mid">${val(field(wave,'SpecPeakPeriod'),1,'s')}</span></div>`+dr('Peak dir',pk)+dr('Mean dir',mn)+
     `<div class="chips">${limChip(s,'HsLimit','Hs')}${limChip(s,'HmaxLimit','Hmax')}</div>`);
-  tile('v-trend-h',4,'WAVE HEIGHT (m) · Hs / Hmax',s,'wave_tide',ch(chart2(wr,[{i:1,color:'var(--accent)',name:'Hs'},{i:2,color:'var(--amber)',name:'Hmax'}],
+  tile('v-trend-h',4,'WAVE HEIGHT (m) · Hs / Hmax',s,'wave_tide',ch(chart2(wr,[{i:1,color:'var(--accent)',name:'Hs'},{i:2,color:'var(--s2)',name:'Hmax'}],
     {w:1200,min:0,lims:limLines(s,['HsLimit','HmaxLimit'])}),'tall'));
-  tile('v-trend-period',2,'WAVE PERIOD (s) · Tp / T1',s,'wave_tide',ch(chart2(wr,[{i:3,color:'var(--accent)',name:'Tp'},{i:4,color:'var(--amber)',name:'T1 mean'}],{w:600,min:0})));
-  tile('v-trend-dir',2,'WAVE DIRECTION (°) · peak / mean, from',s,'wave_tide',ch(chart2(wr,[{i:5,color:'var(--accent)',name:'Peak'},{i:6,color:'var(--amber)',name:'Mean'}],{w:600,min:0,max:360,dots:true})));
+  tile('v-trend-period',2,'WAVE PERIOD (s) · Tp / T1',s,'wave_tide',ch(chart2(wr,[{i:3,color:'var(--accent)',name:'Tp'},{i:4,color:'var(--s2)',name:'T1 mean'}],{w:600,min:0})));
+  tile('v-trend-dir',2,'WAVE DIRECTION (°) · peak / mean, from',s,'wave_tide',ch(chart2(wr,[{i:5,color:'var(--accent)',name:'Peak'},{i:6,color:'var(--s2)',name:'Mean'}],{w:600,min:0,max:360,dots:true})));
   tile('v-tide-level',2,'TIDE WATER LEVEL (m above chart datum)',s,'wave_tide',ch(chart2(tr,[{i:1,color:'var(--accent)',name:'Water level'}],{w:600})));
-  tile('v-tide-temp',3,'TIDE SENSOR TEMPERATURE (°C)',s,'wave_tide',ch(chart2(tr,[{i:2,color:'var(--amber)',name:'Temperature'}],{h:170})));
+  tile('v-tide-temp',3,'TIDE SENSOR TEMPERATURE (°C)',s,'wave_tide',ch(chart2(tr,[{i:2,color:'var(--s2)',name:'Temperature'}],{h:170})));
   tile('v-tide-cond',3,'TIDE SENSOR CONDUCTIVITY (mS/cm)',s,'wave_tide',ch(chart2(tr,[{i:3,color:'var(--accent)',name:'Conductivity'}],{h:170})));
 }
-const LEVELS=[['surface','Surface','var(--accent)'],['middle','Mid','var(--amber)'],['deepest','Deep','#b38cff']];
+const LEVELS=[['surface','Surface','var(--accent)'],['middle','Mid','var(--s2)'],['deepest','Deep','#b38cff']];
 function renderCurrent(){
   const s=state||{},cur=s.current,lat=cur&&cur.latest,rose=(lat&&lat.rose)||{},ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`;
   const bins=((lat&&lat.bins)||[]).filter(b=>fin(b.depth)).sort((a,b)=>a.depth-b.depth);
@@ -297,6 +432,8 @@ function renderCurrent(){
   tile('c-levels',2,'SURFACE / MID / DEEP',s,'current',LEVELS.map(([k,n,c])=>{const r=rose[k];
     return `<div class="row"><span class="lbl" style="color:${c}">${n}</span>${arrow(r&&fin(r.direction)?r.direction:null)}<span class="big ${k==='surface'?'s-'+stat(s,'CurrentSpeedLimit'):''}">${val(r&&r.speed,2,'kts')}</span><span class="sub">to ${fmt(r&&r.direction,0)}° · ${fin(r&&r.depth)?Math.round(r.depth)+' m':'—'}</span></div>`;}).join('')+
     `<div class="chips">${limChip(s,'CurrentSpeedLimit','Surface')}</div>`);
+  const sm=smaxOf(s);
+  tile('c-roses',6,'CURRENT (TOWARDS) · SURFACE / MID / DEEP',s,'current',`<div class="inst">${LEVELS.map(([k])=>iv(curRose(k,rose[k],sm),200)).join('')}</div>`);
   const W=400,H=440,T=14,B=26,pd=bins.length?Math.max(...bins.map(b=>b.depth)):1,d0=bins.length?bins[0].depth:0,Y=d=>T+(pd>d0?(d-d0)/(pd-d0):0)*(H-T-B);
   const sp=bins.filter(b=>fin(b.speed_kts)),lim=limLines(s,['CurrentSpeedLimit'])[0];
   const sx=Math.max(0.5,Math.ceil(2*Math.max(0,...sp.map(b=>b.speed_kts),lim?lim.v*1.05:0))/2),X=v=>50+v/sx*(W-60);
@@ -321,16 +458,6 @@ function renderCurrent(){
   tile('c-trend',6,'CURRENT SPEED (kts) · surface / mid / deep',s,'current',ch(chart2(hr,LEVELS.map(([k,n,c],i)=>({i:[5,3,1][i],color:c,name:n})),
     {w:1800,min:0,lims:limLines(s,['CurrentSpeedLimit'])}),'tall'));
 }
-// half-circle clinometer, +/-sc degrees; red sectors beyond +/-lim; needle coloured by limit status
-function dial(title,v,sc,lim,st){
-  const P=(r,a)=>`${(100+r*Math.sin(a*Math.PI/180)).toFixed(1)} ${(105-r*Math.cos(a*Math.PI/180)).toFixed(1)}`,A=x=>Math.max(-1,Math.min(1,x/sc))*90;
-  const arc=(r,a,b,c,w)=>`<path d="M${P(r,a)}A${r} ${r} 0 0 1 ${P(r,b)}" fill="none" stroke="${c}" stroke-width="${w}"/>`;
-  let g='<svg viewBox="0 0 200 130" preserveAspectRatio="xMidYMid meet">'+arc(80,-90,90,'var(--line)',10);
-  if(lim&&lim<sc)g+=arc(80,-90,-A(lim),'var(--red)',10)+arc(80,A(lim),90,'var(--red)',10);
-  for(let k=-2;k<=2;k++)g+=`<text x="${P(96,k*45).split(' ')[0]}" y="${+P(96,k*45).split(' ')[1]+4}" text-anchor="middle" font-size="11" fill="var(--muted)">${+(k*sc/2).toFixed(1)}</text>`;
-  if(fin(v))g+=`<g class="s-${st}"><line x1="100" y1="105" x2="${P(70,A(v)).replace(' ','" y2="')}" stroke="currentColor" stroke-width="3"/><circle cx="100" cy="105" r="5" fill="currentColor"/></g>`;
-  return g+`<text x="100" y="124" text-anchor="middle" font-size="13" fill="var(--text)">${title} ${fmt(v,2)}°</text></svg>`;
-}
 function renderMotion(){
   const s=state||{},m=s.motion||{},lat=m.latest,cap=m.cap437,ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`;
   const lm=k=>{const it=s.limits&&s.limits.items.find(i=>i.key===k);return it?it.limit:0;};
@@ -338,15 +465,13 @@ function renderMotion(){
   const set=!lat||lat.sensor_settled==null?['unknown','SETTLED —']:lat.sensor_settled?['green','SETTLED']:['amber','NOT SETTLED'];
   tile('m-now',2,'TANKER MOTION',s,'motion',mr('Pitch','PitchLimit',lat&&lat.pitch,'°')+mr('Roll','RollLimit',lat&&lat.roll,'°')+mr('Heave','HeaveLimit',lat&&lat.heave,'m')+
     `<div class="chips"><span class="chip s-${set[0]}">${set[1]}</span>${limChip(s,'PitchLimit','Pitch')}${limChip(s,'RollLimit','Roll')}${limChip(s,'HeaveLimit','Heave')}</div>`);
-  const sc=k=>lm(k)?Math.max(5,Math.ceil(lm(k)*3)):20;
-  tile('m-dials',2,'CLINOMETERS (limit sectors in red)',s,'motion',`<div class="row" style="justify-content:space-around"><div class="chart" style="width:48%">${dial('Pitch',lat&&lat.pitch,sc('PitchLimit'),lm('PitchLimit'),stat(s,'PitchLimit'))}</div>`+
-    `<div class="chart" style="width:48%">${dial('Roll',lat&&lat.roll,sc('RollLimit'),lm('RollLimit'),stat(s,'RollLimit'))}</div></div>`);
+  tile('m-dials',2,'CLINOMETERS · HEAVE TANK',s,'motion',`<div class="inst">${motionInst(s,lat,180)}</div>`);
   tile('m-cap',2,'CAP 437 MAXIMA',s,'motion',cap?`<table class="kv"><tr><td>Roll max / min</td><td>${fmt(cap.roll_max,2)} / ${fmt(cap.roll_min,2)} °</td></tr>`+
     `<tr><td>Pitch max / min</td><td>${fmt(cap.pitch_max,2)} / ${fmt(cap.pitch_min,2)} °</td></tr><tr><td>Max heave</td><td>${fmt(cap.max_heave,2)} m</td></tr>`+
-    `<tr><td>Entries / minutes</td><td>${fin(cap.entries)?cap.entries:'—'} / ${fin(cap.minutes)?cap.minutes:'—'}</td></tr></table>`:'<div class="sub">CAP 437 —</div>');
+    `<tr><td>Entries / minutes</td><td>${fin(cap.entries)?cap.entries:'—'} / ${fin(cap.minutes)?+cap.minutes.toFixed(1):'—'}</td></tr></table>`:'<div class="sub">CAP 437 —</div>');
   const hr=((m.history)||[]).map(p=>[Date.parse(p.time)/1000,p.pitch,p.roll,p.heave]);
   const bands=(k)=>lm(k)?[[lm(k),Infinity,'var(--red)'],[-Infinity,-lm(k),'var(--red)']]:[];
-  tile('m-trend-incl',3,'PITCH / ROLL (°) · previous 60 s · limit bands',s,'motion',ch(chart2(hr,[{i:1,color:'var(--accent)',name:'Pitch'},{i:2,color:'var(--amber)',name:'Roll'}],
+  tile('m-trend-incl',3,'PITCH / ROLL (°) · previous 60 s · limit bands',s,'motion',ch(chart2(hr,[{i:1,color:'var(--accent)',name:'Pitch'},{i:2,color:'var(--s2)',name:'Roll'}],
     {win:60,bands:bands('PitchLimit').concat(bands('RollLimit')),lims:limLines(s,['PitchLimit','RollLimit'])}),'tall'));
   tile('m-trend-heave',3,'HEAVE (m) · previous 60 s · limit band',s,'motion',ch(chart2(hr,[{i:3,color:'var(--accent)',name:'Heave'}],
     {win:60,bands:bands('HeaveLimit'),lims:limLines(s,['HeaveLimit'])}),'tall'));
@@ -366,8 +491,7 @@ function renderOverview(){
   const name=s.location_name||'MetRTGen2',flags=Object.values(s.stale||{});
   document.getElementById('title').textContent='MetOcean Overview · '+name;
   document.getElementById('sources-chip').textContent=`${flags.filter(x=>!x).length}/${flags.length||Object.keys(SRC).length} sources live`;
-  renderLimits(s);renderCards(s);renderTrends(s,hist);renderHealth(s);
-  document.getElementById('range-toggle').textContent=range==='3h'?'3 h':'24 h';
+  renderLimits(s);renderPanels(s);renderHealth(s);
 }
 async function poll(){
   try{
@@ -377,16 +501,8 @@ async function poll(){
   }catch(e){state=null;}
   renderAll();
 }
-async function pollHistory(){
-  try{
-    const r=await fetch('/api/history/'+range,{cache:'no-store'});
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    hist=await r.json();
-  }catch(e){hist=null;}
-  renderAll();
-}
 async function pollHist24(){
-  if(tab!=='weather')return;
+  if(tab!=='weather'&&tab!=='overview')return;
   try{
     const r=await fetch('/api/history/24h',{cache:'no-store'});
     if(!r.ok)throw new Error('HTTP '+r.status);
@@ -395,14 +511,15 @@ async function pollHist24(){
   renderAll();
 }
 let saved=null;try{saved=localStorage.getItem('theme');}catch(e){}
-setTheme(saved==='light'?'light':'dark');
-document.getElementById('theme-toggle').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
-document.getElementById('range-toggle').onclick=()=>{range=range==='3h'?'24h':'3h';pollHistory();};
+setTheme(saved==='dark'?'dark':'light');
+document.getElementById('theme-toggle').onclick=()=>setTheme(document.documentElement.dataset.theme==='light'?'dark':'light');
 document.querySelectorAll('nav button').forEach(b=>{b.onclick=()=>{location.hash=b.dataset.tab;};});
 window.addEventListener('hashchange',setTab);
-setTab();tick();poll();pollHistory();
-setInterval(tick,1000);setInterval(poll,1000);setInterval(pollHistory,10000);setInterval(pollHist24,30000);
+setTab();tick();poll();
+setInterval(tick,1000);setInterval(poll,1000);setInterval(pollHist24,10000);
 </script>
 </body>
 </html>
 """
+
+MODERN_HTML = _TEMPLATE.replace("/*WIDGETS*/", _widgets_js())

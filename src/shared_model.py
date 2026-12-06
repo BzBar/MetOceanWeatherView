@@ -56,6 +56,7 @@ class SharedInputModel:
         self._motion_history = MotionDashboardHistory()
         self._cap437 = Cap437Window()
         self.weather_history = WeatherHistory()  # own lock; trend data for the web API (T23)
+        self.weather_backfill = None  # demo only: one-shot callable(first_weather) -> older snapshots (T33)
 
     @property
     def version(self) -> int:
@@ -97,6 +98,9 @@ class SharedInputModel:
         with self._lock:
             self._weather = weather
             self._last_weather_update_utc = datetime.now(timezone.utc)
+        backfill, self.weather_backfill = self.weather_backfill, None
+        for old in backfill(weather) if backfill else ():
+            self.weather_history.add(old)
         self.weather_history.add(weather)
 
     def set_error(self, detail: str) -> None:
@@ -138,6 +142,17 @@ class SharedInputModel:
             self._current = replace(self._current, status="connected",
                                     latest=CurrentSample(record, display, received_at),
                                     history=history, last_update_utc=received_at)
+
+    def seed_weather(self, weather: WeatherSnapshot) -> None:
+        """Demo only (T33): latest weather without history, so the first tide records get a barometric correction."""
+        with self._lock:
+            self._weather = weather
+            self._last_weather_update_utc = datetime.now(timezone.utc)
+
+    def seed_current_history(self, rows) -> None:
+        """Demo only (T33): history rows are (epoch, deepest spd, dir, middle spd, dir, surface spd, dir)."""
+        with self._lock:
+            self._current = replace(self._current, history=tuple(rows)[-CURRENT_HISTORY_SIZE:])
 
     # --- motion ---
     def set_motion_status(self, status: str, error: Optional[str] = None) -> None:

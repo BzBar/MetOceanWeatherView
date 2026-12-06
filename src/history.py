@@ -21,7 +21,7 @@ class WeatherHistory:
         at = w.observed_at if w.observed_at.tzinfo else w.observed_at.replace(tzinfo=timezone.utc)  # sensor clock is UTC
         epoch = at.timestamp()
         row = (epoch, w.wind_speed_1, w.wind_speed_2, w.wind_gust_1, w.wind_gust_2,
-               w.wind_direction_1, w.wind_direction_2, w.pressure, w.temperature, w.humidity)
+               w.wind_direction_1, w.wind_direction_2, w.pressure, w.temperature, w.humidity, w.rainfall)  # rainfall last: indices stay valid
         with self._lock:
             if self._rows and abs(epoch - self._rows[-1][0]) > CLOCK_JUMP_SECONDS:
                 self._rows.clear()  # clock jump (glitch or reset): start over so later samples are not locked out

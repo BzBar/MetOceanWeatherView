@@ -174,6 +174,16 @@ class OperationalLimits:
 
 
 @dataclass(frozen=True)
+class OperationalDisplayConfig:
+    current_slice_seconds: float = 10.0
+
+
+@dataclass(frozen=True)
+class DemoConfig:
+    seed_history_hours: int = 0  # demo INI only; 0 = never seed
+
+
+@dataclass(frozen=True)
 class PocSettings:
     application: ApplicationSettings
     dashboard: DashboardSettings
@@ -193,12 +203,14 @@ class PocSettings:
     amol: Optional[AmolConfig]
     rtdatalogger: Optional[RTDataLoggerConfig]
     operational_limits: Optional[OperationalLimits] = None
+    operational_display: OperationalDisplayConfig = OperationalDisplayConfig()
+    demo: DemoConfig = DemoConfig()
 
 
 RESERVED_SECTIONS = frozenset({
     "System", "File", "AMOL", "RTDataLogger", "MetOceanRT", "WindSensorConfig", "WindSensorNames",
     "Met_Calibration", "Manual_Heading", "HeaveDisplay", "ADCP_Configuration", "TideWave_Configuration",
-    "Met_EmailWarnings_Configuration", "Operational_Limits",
+    "Met_EmailWarnings_Configuration", "Operational_Limits", "Operational_Display", "Demo",
 })
 SYSTEM_KEYS = ("Mode", "InputMode", "CaptureDirectory", "SharedReportDirectory", "ActiveSensor", "DashboardPort",
                "DashboardRefreshSeconds", "DashboardDebug", "DevelopmentBindAddress", "TestSiteBindAddress")
@@ -322,6 +334,8 @@ def load_settings(path) -> PocSettings:
         amol=_load_amol(parser),
         rtdatalogger=_load_rtdatalogger(parser),
         operational_limits=_load_operational_limits(parser),
+        operational_display=_load_operational_display(parser),
+        demo=_load_demo(parser),
     )
 
 
@@ -548,3 +562,25 @@ def _load_operational_limits(parser: ConfigParser) -> Optional[OperationalLimits
         _check(number > 0 and number != float("inf"), f"[Operational_Limits] {allowed[key]} must be a positive number.")
         limits[allowed[key]] = number
     return OperationalLimits(amber, limits) if limits else None
+
+
+def _load_operational_display(parser: ConfigParser) -> OperationalDisplayConfig:
+    sec = _section(parser, "Operational_Display")
+    if sec is None:
+        return OperationalDisplayConfig()
+    raw = (sec.get("CurrentSliceSeconds") or "").split(";", 1)[0].strip()
+    if not raw:
+        return OperationalDisplayConfig()
+    seconds = _convert(float, sec.name, "CurrentSliceSeconds", raw)
+    _check(0 < seconds < float("inf"), "[Operational_Display] CurrentSliceSeconds must be a positive number.")
+    return OperationalDisplayConfig(seconds)
+
+
+def _load_demo(parser: ConfigParser) -> DemoConfig:
+    sec = _section(parser, "Demo")
+    raw = ((sec.get("SeedHistoryHours") if sec is not None else None) or "").split(";", 1)[0].strip()
+    if not raw:
+        return DemoConfig()
+    hours = _convert(int, "Demo", "SeedHistoryHours", raw)
+    _check(0 <= hours <= 24, "[Demo] SeedHistoryHours must be an integer from 0 to 24.")
+    return DemoConfig(hours)
