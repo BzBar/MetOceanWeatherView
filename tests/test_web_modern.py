@@ -21,7 +21,7 @@ from pyside_dashboard import OperatorMainWindow
 from shared_model import SharedInputModel
 from test_pyside_dashboard import FakeRuntime, window_settings
 from weather_snapshot import WeatherSnapshot
-from test_web_page import _node_run, _svf_model
+from test_web_page import _current_motion_model, _node_run, _svf_model
 from web_dashboard import WEB_DASHBOARD_HTML, LocalWebDashboard, modern_payload
 from web_modern import MODERN_HTML
 
@@ -350,6 +350,58 @@ class WavesRender(unittest.TestCase):
         e = self.run_waves({"tide_sensor_depth": None})
         self.assertIn("No history yet", e["v-tide-level"]["innerHTML"])
         self.assertIn("<path", e["v-tide-temp"]["innerHTML"])
+
+
+CURRENT_IDS = ("c-levels", "c-profile", "c-arrows", "c-trend")
+_CURLIM = {"overall": "amber", "items": [{"key": "CurrentSpeedLimit", "label": "Current", "unit": "kts", "value": 1.3,
+                                           "limit": 1.5, "status": "amber"}]}
+
+
+class CurrentRender(unittest.TestCase):
+    def run_current(self, patch=None, drop=()):
+        real = modern_payload(_current_motion_model(), None, "", FRESHNESS)["current"]
+        return _tab("renderCurrent()", {"current": real, "limits": _CURLIM, **(patch or {})}, drop)
+
+    def test_dom_ids(self):
+        for i in CURRENT_IDS:
+            self.assertIn(f'id="{i}"', MODERN_HTML)
+
+    def test_full_render(self):
+        e = self.run_current()
+        for i in CURRENT_IDS:
+            self.assertEqual(e[i]["className"], "tile s" + ("6" if i == "c-trend" else "2"), i)
+        self.assertEqual(e["c-levels"]["innerHTML"].count("<svg"), 3)
+        self.assertIn("s-amber", e["c-levels"]["innerHTML"])
+        self.assertIn("Surface 1.3/1.5 kts", e["c-levels"]["innerHTML"])
+        # 30 bins: one arrow per bin; surface, mid, deep highlighted in the profile
+        self.assertEqual(e["c-arrows"]["innerHTML"].count("rotate("), 30)
+        for name in ("Surface", "Mid", "Deep"):
+            self.assertIn(f">{name}</text>", e["c-profile"]["innerHTML"])
+        self.assertEqual(e["c-profile"]["innerHTML"].count('r="7"'), 3)
+        self.assertIn("stroke-dasharray", e["c-profile"]["innerHTML"])
+        self.assertIn("<path", e["c-trend"]["innerHTML"])
+        self.assertIn("stroke-dasharray", e["c-trend"]["innerHTML"])
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+
+    def test_stale_greyed(self):
+        e = self.run_current({"stale": {**{k: False for k in FRESHNESS}, "current": True}})
+        for i in CURRENT_IDS:
+            self.assertTrue(e[i]["className"].endswith(" stale"), i)
+        self.assertIn("STALE", e["c-levels"]["innerHTML"])
+
+    def test_missing_shows_dash(self):
+        e = self.run_current({"limits": None}, drop=("current",))
+        self.assertIn("\u2014", e["c-levels"]["innerHTML"])
+        for i in ("c-profile", "c-arrows"):
+            self.assertIn("No data", e[i]["innerHTML"], i)
+        self.assertIn("No history yet", e["c-trend"]["innerHTML"])
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+
+    def test_empty_history(self):
+        cur = modern_payload(_current_motion_model(), None, "", FRESHNESS)["current"]
+        e = self.run_current({"current": {**cur, "history": []}})
+        self.assertIn("No history yet", e["c-trend"]["innerHTML"])
+        self.assertIn("<circle", e["c-profile"]["innerHTML"])
 
 
 class DemoIni(unittest.TestCase):

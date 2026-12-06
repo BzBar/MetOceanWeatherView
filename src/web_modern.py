@@ -56,7 +56,7 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 .tile{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;min-width:0;overflow:hidden}
 .tile h2{margin:0 0 8px;font-size:13px;letter-spacing:.08em;color:var(--muted);font-weight:600}
 .s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}.s6{grid-column:span 6}
-.tile .chart{height:200px}.tile .chart.tall{height:260px}
+.tile .chart{height:200px}.tile .chart.tall{height:260px}.tile .chart.xtall{height:440px}
 .tile .chart svg{width:100%;height:100%;display:block}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 #health{display:flex;gap:12px;flex:0 0 auto}
@@ -104,7 +104,9 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 <section id="v-trend-period"></section><section id="v-trend-dir"></section><section id="v-tide-level"></section>
 <section id="v-tide-temp"></section><section id="v-tide-cond"></section>
 </main>
-<main id="current" hidden></main>
+<main id="current" class="pg" hidden>
+<section id="c-levels"></section><section id="c-profile"></section><section id="c-arrows"></section><section id="c-trend"></section>
+</main>
 <main id="motion" hidden></main>
 <script>
 const TABS=['overview','weather','waves','current','motion'];
@@ -283,7 +285,39 @@ function renderWaves(){
   tile('v-tide-temp',3,'TIDE SENSOR TEMPERATURE (°C)',s,'wave_tide',ch(chart2(tr,[{i:2,color:'var(--amber)',name:'Temperature'}],{h:170})));
   tile('v-tide-cond',3,'TIDE SENSOR CONDUCTIVITY (mS/cm)',s,'wave_tide',ch(chart2(tr,[{i:3,color:'var(--accent)',name:'Conductivity'}],{h:170})));
 }
-function renderAll(){renderOverview();if(tab==='weather')renderWeather();if(tab==='waves')renderWaves();}
+const LEVELS=[['surface','Surface','var(--accent)'],['middle','Mid','var(--amber)'],['deepest','Deep','#b38cff']];
+function renderCurrent(){
+  const s=state||{},cur=s.current,lat=cur&&cur.latest,rose=(lat&&lat.rose)||{},ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`;
+  const bins=((lat&&lat.bins)||[]).filter(b=>fin(b.depth)).sort((a,b)=>a.depth-b.depth);
+  const lvOf=d=>LEVELS.find(l=>rose[l[0]]&&rose[l[0]].depth===d);
+  tile('c-levels',2,'SURFACE / MID / DEEP',s,'current',LEVELS.map(([k,n,c])=>{const r=rose[k];
+    return `<div class="row"><span class="lbl" style="color:${c}">${n}</span>${arrow(r&&fin(r.direction)?r.direction:null)}<span class="big ${k==='surface'?'s-'+stat(s,'CurrentSpeedLimit'):''}">${val(r&&r.speed,2,'kts')}</span><span class="sub">to ${fmt(r&&r.direction,0)}° · ${fin(r&&r.depth)?Math.round(r.depth)+' m':'—'}</span></div>`;}).join('')+
+    `<div class="chips">${limChip(s,'CurrentSpeedLimit','Surface')}</div>`);
+  const W=400,H=440,T=14,B=26,pd=bins.length?Math.max(...bins.map(b=>b.depth)):1,d0=bins.length?bins[0].depth:0,Y=d=>T+(pd>d0?(d-d0)/(pd-d0):0)*(H-T-B);
+  const sp=bins.filter(b=>fin(b.speed_kts)),lim=limLines(s,['CurrentSpeedLimit'])[0];
+  const sx=Math.max(0.5,Math.ceil(2*Math.max(0,...sp.map(b=>b.speed_kts),lim?lim.v*1.05:0))/2),X=v=>50+v/sx*(W-60);
+  let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
+  if(!sp.length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No data</text>`;
+  else{
+    for(let k=0;k<=4;k++){const v=sx*k/4;g+=`<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H-B}" stroke="var(--line)"/><text x="${X(v)}" y="${H-8}" text-anchor="middle" font-size="12" fill="var(--muted)">${v.toFixed(2)}</text>`;
+      const d=d0+(pd-d0)*k/4;g+=`<text x="44" y="${Y(d)+4}" text-anchor="end" font-size="12" fill="var(--muted)">${Math.round(d)} m</text>`;}
+    if(lim)g+=`<line x1="${X(lim.v)}" x2="${X(lim.v)}" y1="${T}" y2="${H-B}" stroke="var(--red)" stroke-dasharray="6 4" stroke-width="1.5"/>`;
+    g+=`<path d="${sp.map((b,n)=>(n?'L':'M')+X(b.speed_kts).toFixed(1)+' '+Y(b.depth).toFixed(1)).join('')}" fill="none" stroke="var(--muted)" stroke-width="2"/>`;
+    sp.forEach(b=>{const l=lvOf(b.depth);g+=`<circle cx="${X(b.speed_kts).toFixed(1)}" cy="${Y(b.depth).toFixed(1)}" r="${l?7:3}" fill="${l?l[2]:'var(--muted)'}"/>`;
+      if(l)g+=`<text x="${(X(b.speed_kts)+11).toFixed(1)}" y="${(Y(b.depth)+4).toFixed(1)}" font-size="12" fill="${l[2]}">${l[1]}</text>`;});
+  }
+  tile('c-profile',2,'SPEED PROFILE (kts) BY DEPTH',s,'current',ch(g+'</svg>','xtall'));
+  let a=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
+  if(!bins.length)a+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No data</text>`;
+  bins.forEach(b=>{const l=lvOf(b.depth),y=Y(b.depth),c=l?l[2]:'var(--accent)';
+    a+=`<text x="44" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="11" fill="${l?c:'var(--muted)'}">${Math.round(b.depth)} m</text>`;
+    if(fin(b.dir_deg))a+=`<g transform="translate(${W/2} ${y.toFixed(1)}) rotate(${b.dir_deg})" opacity="${l?1:.6}"><path d="M0-10L6 8L0 4L-6 8Z" fill="${c}"/></g><text x="${W/2+20}" y="${(y+4).toFixed(1)}" font-size="11" fill="${c}">${Math.round(b.dir_deg)}°</text>`;});
+  tile('c-arrows',2,'DIRECTION BY DEPTH (° towards)',s,'current',ch(a+'</svg>','xtall'));
+  const hr=(cur&&cur.history)||[];
+  tile('c-trend',6,'CURRENT SPEED (kts) · surface / mid / deep',s,'current',ch(chart2(hr,LEVELS.map(([k,n,c],i)=>({i:[5,3,1][i],color:c,name:n})),
+    {w:1800,min:0,lims:limLines(s,['CurrentSpeedLimit'])}),'tall'));
+}
+function renderAll(){renderOverview();if(tab==='weather')renderWeather();if(tab==='waves')renderWaves();if(tab==='current')renderCurrent();}
 function renderHealth(s){
   document.getElementById('health').innerHTML=Object.keys(SRC).map(k=>{
     const stale=!s.stale||s.stale[k],age=SRC[k][1](s);
