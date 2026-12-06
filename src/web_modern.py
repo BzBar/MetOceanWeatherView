@@ -1,4 +1,4 @@
-"""Modern web app shell served at / (PHASE3_DESIGN §1-§2): header, tabs, theme; page content comes later."""
+"""Modern web app served at / (PHASE3_DESIGN §1-§3): header, tabs, theme, MetOcean Overview."""
 
 MODERN_HTML = r"""<!doctype html>
 <html lang="en">
@@ -19,8 +19,41 @@ button,a.link{background:none;border:1px solid var(--line);color:var(--text);bor
 nav{display:flex;gap:4px;padding:8px 20px 0;border-bottom:1px solid var(--line)}
 nav button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:8px 18px;color:var(--muted)}
 nav button.active{color:var(--text);border-bottom-color:var(--red)}
-main{padding:20px}
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+main{padding:20px;flex:1;min-height:0}
 main[hidden]{display:none}
+main#overview:not([hidden]){display:flex;flex-direction:column;gap:12px;padding:12px 20px}
+#limits-strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:34px}
+#limits-strip:empty{display:none}
+.chip{padding:3px 12px;border:1px solid var(--line);border-radius:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip.s-green{border-color:var(--green);color:var(--green)}.chip.s-amber{border-color:var(--amber);color:var(--amber)}
+.chip.s-red{border-color:var(--red);color:var(--red)}.chip.s-unknown{color:var(--muted)}
+.chip.badge{font-weight:700;color:#fff;border:0}
+.badge.s-green{background:var(--green)}.badge.s-amber{background:var(--amber);color:#13203a}.badge.s-red{background:var(--red)}.badge.s-unknown{background:var(--muted)}
+#cards{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr 1fr;gap:12px;flex:0 0 auto}
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;height:250px;overflow:hidden}
+.card h2{margin:0 0 8px;font-size:13px;letter-spacing:.08em;color:var(--muted);font-weight:600}
+.card.stale>*:not(h2):not(.stale-tag){opacity:.35;filter:grayscale(1)}
+.stale-tag{position:absolute;top:8px;right:12px;font-size:12px;font-weight:700;color:var(--amber)}
+.row{display:flex;align-items:center;gap:10px;margin:6px 0}
+.big{font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.1}
+.mid{font-size:22px;font-variant-numeric:tabular-nums}
+.unit{font-size:13px;color:var(--muted);margin-left:3px}
+.lbl{font-size:12px;color:var(--muted);min-width:56px}
+.tag{font-size:11px;font-weight:700;border:1px solid var(--accent);color:var(--accent);border-radius:3px;padding:0 4px;margin-left:6px}
+.arr{width:34px;height:34px;color:var(--accent);flex:none}
+.sub{font-size:13px;color:var(--muted)}
+.s-green{color:var(--green)}.s-amber{color:var(--amber)}.s-red{color:var(--red)}.s-unknown{color:var(--muted)}
+#trends{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.trend{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:0;display:flex;flex-direction:column}
+.trend h2{margin:0;font-size:13px;letter-spacing:.08em;color:var(--muted);font-weight:600}
+.trend .chart{flex:1;min-height:0}
+.trend svg{width:100%;height:100%;display:block}
+#range-toggle{position:absolute;top:6px;right:10px;padding:2px 10px}
+#health{display:flex;gap:12px;flex:0 0 auto}
+#health .chip{flex:1;text-align:center;background:var(--panel)}
+#health .chip.stale{color:var(--muted);filter:grayscale(1)}
 </style>
 </head>
 <body>
@@ -38,7 +71,21 @@ main[hidden]{display:none}
 <button type="button" data-tab="current">Current</button>
 <button type="button" data-tab="motion">Motion</button>
 </nav>
-<main id="overview"></main>
+<main id="overview">
+<div id="limits-strip"></div>
+<div id="cards">
+<section class="card" id="card-wind"></section>
+<section class="card" id="card-sea"></section>
+<section class="card" id="card-weather"></section>
+<section class="card" id="card-motion"></section>
+<section class="card" id="card-current"></section>
+</div>
+<div id="trends">
+<div class="trend"><h2>WIND TREND (kts)</h2><button type="button" id="range-toggle">3 h</button><div class="chart" id="trend-wind"></div></div>
+<div class="trend"><h2>WAVE TREND (m)</h2><div class="chart" id="trend-sea"></div></div>
+</div>
+<div id="health"></div>
+</main>
 <main id="weather" hidden></main>
 <main id="waves" hidden></main>
 <main id="current" hidden></main>
@@ -56,24 +103,124 @@ function tick(){
   document.getElementById('clock').textContent=
     `${p(now.getUTCHours())}:${p(now.getUTCMinutes())} UTC (${p(now.getHours())}:${p(now.getMinutes())} local)`;
 }
-let state=null;
+let state=null,hist=null,range='3h';
+const SRC={met:['Met',x=>x.data_age_seconds],wave_tide:['Wave/Tide',x=>x.wave_tide&&x.wave_tide.age_seconds],
+  current:['Current',x=>x.current&&x.current.age_seconds],motion:['Motion',x=>x.motion&&x.motion.age_seconds]};
+const esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fin=v=>typeof v==='number'&&isFinite(v);
+const fmt=(v,d)=>fin(v)?v.toFixed(d):'—';
+const val=(v,d,u)=>`<span>${fmt(v,d)}</span>${u&&fin(v)?`<span class="unit">${u}</span>`:''}`;
+// dir: degrees the arrow points to (0 = up/north); null -> no arrow
+const arrow=dir=>fin(dir)?`<svg class="arr" viewBox="-12 -12 24 24" style="transform:rotate(${dir}deg)"><path d="M0-10L6 8L0 4L-6 8Z" fill="currentColor"/></svg>`:'';
+const field=(rec,name)=>{const f=rec&&rec.fields.find(f=>f.name.toLowerCase()===name.toLowerCase());return f&&fin(f.value)?f.value:null;};
+function stat(s,key){const it=s.limits&&s.limits.items.find(i=>i.key===key);return it?it.status:'';}
+function card(id,title,s,src,body){
+  const stale=s.stale&&s.stale[src],age=SRC[src][1](s),el=document.getElementById(id);
+  el.className='card'+(stale?' stale':'');
+  el.innerHTML=`<h2>${title}</h2>${stale?`<span class="stale-tag">${fin(age)?'STALE · '+Math.round(age)+' s':'NO DATA'}</span>`:''}${body}`;
+}
+function renderLimits(s){
+  const l=s.limits;
+  document.getElementById('limits-strip').innerHTML=!l?'':
+    `<span class="chip badge s-${esc(l.overall)}">LIMITS ${esc(l.overall.toUpperCase())}</span>`+
+    l.items.map(i=>`<span class="chip s-${esc(i.status)}">${esc(i.label)} ${i.value==null?'—':fmt(i.value,i.unit==='kts'?0:1)}/${esc(i.limit)} ${esc(i.unit)}</span>`).join('');
+}
+function windRow(name,sub,spd,gust,dir){
+  return `<div class="row">${arrow(fin(dir)?dir+180:null)}<div><div class="sub">${name} · ${sub}</div>`+
+    `<div class="big">${val(spd,1,'kts')}</div><div class="sub">Gust ${val(gust,1,'kts')} · ${fmt(dir,0)}°<span class="tag">REL</span> from</div></div></div>`;
+}
+function renderCards(s){
+  const w=s.weather||{},wt=s.wave_tide,wave=wt&&wt.latest_wave,tide=wt&&wt.latest_tide,m=s.motion||{},lat=m.latest,cap=m.cap437;
+  card('card-wind','WIND',s,'met',windRow('Anemometer 1','Starboard',w.wind_speed_1,w.wind_gust_1,w.wind_direction_1)+
+    windRow('Anemometer 2','Port',w.wind_speed_2,w.wind_gust_2,w.wind_direction_2));
+  const pk=field(wave,'PeakDirection');
+  card('card-sea','SEA STATE',s,'wave_tide',
+    `<div class="row"><span class="lbl">Hs</span><span class="big s-${stat(s,'HsLimit')}">${val(field(wave,'SigWaveHeight'),2,'m')}</span></div>`+
+    `<div class="row"><span class="lbl">Hmax</span><span class="big s-${stat(s,'HmaxLimit')}">${val(field(wave,'MaxWaveHeight'),2,'m')}</span></div>`+
+    `<div class="row"><span class="lbl">Tp</span><span class="mid">${val(field(wave,'SpecPeakPeriod'),1,'s')}</span></div>`+
+    `<div class="row"><span class="lbl">Peak dir</span>${arrow(fin(pk)?pk+180:null)}<span class="mid">${fmt(pk,0)}°</span><span class="sub">from</span></div>`);
+  const t=s.pressure_tendency||{state:'building'},rf=t.rapid_fall;
+  const tend=t.state==='building'||!t.state?'building…':rf?'↓↓ rapid fall':{rising:'↑ rising',falling:'↓ falling',steady:'→ steady'}[t.state];
+  card('card-weather','WEATHER',s,'met',
+    `<div class="row"><span class="big">${val(w.pressure,1,'hPa')}</span></div>`+
+    `<div class="row"><span class="mid ${rf?'s-amber':''}">${tend}</span><span class="sub">${fin(t.delta_hpa)?fmt(t.delta_hpa,1)+' hPa / 3 h':''}</span></div>`+
+    `<div class="row"><span class="lbl">Temp</span><span class="mid">${val(w.temperature,1,'°C')}</span></div>`+
+    `<div class="row"><span class="lbl">Humidity</span><span class="mid">${val(w.humidity,0,'%')}</span></div>`);
+  const mr=(l,k,v,c)=>`<div class="row"><span class="lbl">${l}</span><span class="big s-${stat(s,k)}">${val(v,2,c)}</span></div>`;
+  card('card-motion','TANKER MOTION',s,'motion',
+    mr('Pitch','PitchLimit',lat&&lat.pitch,'°')+mr('Roll','RollLimit',lat&&lat.roll,'°')+mr('Heave','HeaveLimit',lat&&lat.heave,'m')+
+    `<div class="sub">${cap?`CAP 437 max · Roll ${fmt(cap.roll_max,2)} · Pitch ${fmt(cap.pitch_max,2)} · Heave ${fmt(cap.max_heave,2)}`:'CAP 437 —'}</div>`);
+  const cur=s.current&&s.current.latest,sf=cur&&cur.rose&&cur.rose.surface;
+  const depth=tide&&tide.fields.find(f=>f.name==='Depth'),lvl=depth&&fin(depth.value)&&fin(s.tide_sensor_depth)&&!(s.stale&&s.stale.wave_tide)?depth.value-s.tide_sensor_depth:null;
+  card('card-current','CURRENT / TIDE',s,'current',
+    `<div class="row"><span class="lbl">Surface</span>${arrow(sf&&fin(sf.direction)?sf.direction:null)}<span class="big s-${stat(s,'CurrentSpeedLimit')}">${val(sf&&sf.speed,2,'kts')}</span></div>`+
+    `<div class="sub">to ${fmt(sf&&sf.direction,0)}°</div>`+
+    `<div class="row"><span class="lbl">Water level</span><span class="mid">${val(lvl,2,'m')}</span></div><div class="sub">above chart datum</div>`);
+}
+// rows: [t, v...]; series: [{i,color,dash}]; limits: [{v,color}]
+function chart(rows,series,lims,windowS){
+  const W=900,H=560,L=44,R=10,T=10,B=24;
+  const pts=rows.filter(r=>fin(r[0])),t1=pts.length?pts[pts.length-1][0]:0,t0=t1-windowS;
+  let max=Math.max(...lims.map(l=>l.v*1.05),...pts.flatMap(r=>series.map(x=>r[x.i]).filter(fin)),1);
+  max=Math.ceil(max);
+  const X=t=>L+(t-t0)/windowS*(W-L-R),Y=v=>T+(1-v/max)*(H-T-B);
+  let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
+  for(let k=0;k<=4;k++){const v=max*k/4,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L-6}" y="${y+4}" text-anchor="end" font-size="12" fill="var(--muted)">${v.toFixed(max<8?1:0)}</text>`;}
+  const hrs=windowS/3600,step=hrs>6?6:1;
+  for(let h=0;h<=hrs;h+=step){const x=X(t1-h*3600);g+=`<text x="${x}" y="${H-6}" text-anchor="${h===0?'end':h===hrs?'start':'middle'}" font-size="12" fill="var(--muted)">${h===0?'now':'-'+h+' h'}</text>`;}
+  lims.forEach(l=>{g+=`<line x1="${L}" x2="${W-R}" y1="${Y(l.v)}" y2="${Y(l.v)}" stroke="${l.color}" stroke-dasharray="6 4" stroke-width="1.5"/>`;});
+  series.forEach(x=>{
+    const d=pts.filter(r=>fin(r[x.i])&&r[0]>=t0).map((r,n)=>(n?'L':'M')+X(r[0]).toFixed(1)+' '+Y(r[x.i]).toFixed(1)).join('');
+    g+=d?`<path d="${d}" fill="none" stroke="${x.color}" stroke-width="2"/>`:'';
+  });
+  if(!pts.length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No history yet</text>`;
+  g+=`<text x="${L+8}" y="${T+14}" font-size="12" fill="var(--muted)">${series.map(x=>x.name).join(' / ')}</text>`;
+  return g+'</svg>';
+}
+function renderTrends(s,h){
+  const lim=k=>{const it=s.limits&&s.limits.items.find(i=>i.key===k);return it?[{v:it.limit,color:'var(--red)'}]:[];};
+  const win=h&&h.window_s||3*3600,mx=(a,b)=>fin(a)&&fin(b)?Math.max(a,b):fin(a)?a:fin(b)?b:null;
+  const wind=((h&&h.weather)||[]).map(r=>[r[0],mx(r[1],r[2]),mx(r[3],r[4])]);
+  document.getElementById('trend-wind').innerHTML=chart(wind,[{i:1,color:'var(--accent)',name:'Wind'},{i:2,color:'var(--amber)',name:'Gust'}],lim('WindSpeedLimit').concat(lim('WindGustLimit')),win);
+  document.getElementById('trend-sea').innerHTML=chart((h&&h.wave)||[],[{i:1,color:'var(--accent)',name:'Hs'},{i:2,color:'var(--amber)',name:'Hmax'}],lim('HsLimit').concat(lim('HmaxLimit')),win);
+}
+function renderHealth(s){
+  document.getElementById('health').innerHTML=Object.keys(SRC).map(k=>{
+    const stale=!s.stale||s.stale[k],age=SRC[k][1](s);
+    return `<span class="chip${stale?' stale':''}">${SRC[k][0]}: ${stale?(fin(age)?'STALE · '+Math.round(age)+' s':'NO DATA'):'LIVE · '+Math.round(age)+' s'}</span>`;}).join('');
+}
+function renderOverview(){
+  const s=state||{};
+  const name=s.location_name||'MetRTGen2',flags=Object.values(s.stale||{});
+  document.getElementById('title').textContent='MetOcean Overview · '+name;
+  document.getElementById('sources-chip').textContent=`${flags.filter(x=>!x).length}/${flags.length||Object.keys(SRC).length} sources live`;
+  renderLimits(s);renderCards(s);renderTrends(s,hist);renderHealth(s);
+  document.getElementById('range-toggle').textContent=range==='3h'?'3 h':'24 h';
+}
 async function poll(){
   try{
     const r=await fetch('/api/modern',{cache:'no-store'});
     if(!r.ok)throw new Error('HTTP '+r.status);
     state=await r.json();
-    document.getElementById('title').textContent='MetOcean Overview · '+(state.location_name||'MetRTGen2');
-    const flags=Object.values(state.stale);
-    document.getElementById('sources-chip').textContent=`${flags.filter(s=>!s).length}/${flags.length} sources live`;
   }catch(e){state=null;}
+  renderOverview();
+}
+async function pollHistory(){
+  try{
+    const r=await fetch('/api/history/'+range,{cache:'no-store'});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    hist=await r.json();
+  }catch(e){hist=null;}
+  renderOverview();
 }
 let saved=null;try{saved=localStorage.getItem('theme');}catch(e){}
 setTheme(saved==='light'?'light':'dark');
 document.getElementById('theme-toggle').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+document.getElementById('range-toggle').onclick=()=>{range=range==='3h'?'24h':'3h';pollHistory();};
 document.querySelectorAll('nav button').forEach(b=>{b.onclick=()=>{location.hash=b.dataset.tab;};});
 window.addEventListener('hashchange',setTab);
-setTab();tick();poll();
-setInterval(tick,1000);setInterval(poll,1000);
+setTab();tick();poll();pollHistory();
+setInterval(tick,1000);setInterval(poll,1000);setInterval(pollHistory,10000);
 </script>
 </body>
 </html>

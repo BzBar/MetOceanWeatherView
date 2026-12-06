@@ -21,7 +21,8 @@ from pyside_dashboard import OperatorMainWindow
 from shared_model import SharedInputModel
 from test_pyside_dashboard import FakeRuntime, window_settings
 from weather_snapshot import WeatherSnapshot
-from web_dashboard import WEB_DASHBOARD_HTML, LocalWebDashboard
+from test_web_page import _node_run, _svf_model
+from web_dashboard import WEB_DASHBOARD_HTML, LocalWebDashboard, modern_payload
 from web_modern import MODERN_HTML
 
 APP = QApplication.instance() or QApplication([])
@@ -135,6 +136,116 @@ class ModernPage(unittest.TestCase):
             path.write_text(scripts[0], encoding="utf-8")
             result = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+_OVERVIEW_STUB = """
+const els={};
+const document={getElementById:id=>(els[id]=els[id]||{innerHTML:'',textContent:'',className:'',style:{},dataset:{}}),
+  querySelectorAll:()=>[],documentElement:{dataset:{}}};
+const localStorage={getItem:()=>null,setItem:()=>{}};
+const location={hash:''};
+const window={addEventListener:()=>{}};
+let fetch=()=>new Promise(()=>{});
+const setInterval=()=>0;
+"""
+_LIMITS = {"overall": "red", "items": [
+    {"key": "WindSpeedLimit", "label": "Wind", "unit": "kts", "value": 28.0, "limit": 35.0, "status": "amber"},
+    {"key": "HsLimit", "label": "Hs", "unit": "m", "value": 1.6, "limit": 1.5, "status": "red"},
+    {"key": "RollLimit", "label": "Roll", "unit": "deg", "value": 0.5, "limit": 3.0, "status": "green"},
+    {"key": "HeaveLimit", "label": "Heave", "unit": "m", "value": None, "limit": 2.0, "status": "unknown"}]}
+_MOTION = {"latest": {"pitch": -0.41, "roll": 1.42, "heave": 0.1}, "age_seconds": 1.0,
+           "cap437": {"roll_max": 1.5, "pitch_max": 0.5, "max_heave": 0.2}}
+_HIST = {"window_s": 10800, "weather": [[1000.0 + 600 * i, 8.0 + i, 5.0, 9.0, 7.0, 0, 0, 1010, 29, 60]
+                                        for i in range(19)],
+         "wave": [[1000.0 + 600 * i, 0.5, 1.0, 5.0] for i in range(19)]}
+
+
+def snapshot_weather():
+    return modern_payload(_model(0), None, "", FRESHNESS)["weather"]
+
+
+def _overview(state_patch=None, hist=_HIST, drop=()):
+    state = modern_payload(_svf_model(), 4.27, "[AMOL] DEMO", FRESHNESS)
+    state.update({"weather": snapshot_weather(), "limits": _LIMITS, "motion": _MOTION, "stale": {k: False for k in FRESHNESS},
+                  "current": {"age_seconds": 2.0, "latest": {"rose": {"surface": {
+                      "depth": 1, "speed": 0.25, "direction": 90.0}}}},
+                  "wave_tide": {**state["wave_tide"], "age_seconds": 3.0},
+                  "pressure_tendency": {"state": "falling", "delta_hpa": -3.4, "rapid_fall": True}})
+    state.update(state_patch or {})
+    for k in drop:
+        state[k] = None
+    script = re.findall(r"<script>(.*?)</script>", MODERN_HTML, re.S)[0]
+    out = _node_run(_OVERVIEW_STUB + script + f"""
+state={json.dumps(state)};hist={json.dumps(hist)};renderOverview();
+console.log(JSON.stringify(els));""")
+    return json.loads(out)
+
+
+class OverviewRender(unittest.TestCase):
+    def test_dom_ids_and_no_external_urls(self):
+        for i in ("limits-strip", "card-wind", "card-sea", "card-weather", "card-motion", "card-current",
+                  "trend-wind", "trend-sea", "health", "range-toggle"):
+            self.assertIn(f'id="{i}"', MODERN_HTML)
+        self.assertNotRegex(MODERN_HTML, r"https?://|//cdn|@import")
+
+    def test_full_render(self):
+        e = _overview()
+        self.assertEqual(e["title"]["textContent"], "MetOcean Overview \u00b7 [AMOL] DEMO")
+        self.assertEqual(e["sources-chip"]["textContent"], "4/4 sources live")
+        strip = e["limits-strip"]["innerHTML"]
+        self.assertIn("badge s-red", strip)
+        for cls, text in (("s-amber", "Wind 28/35 kts"), ("s-red", "Hs 1.6/1.5 m"),
+                          ("s-green", "Roll 0.5/3 deg"), ("s-unknown", "Heave \u2014/2 m")):
+            self.assertRegex(strip, rf'chip {cls}">{re.escape(text)}')
+        self.assertEqual(e["card-wind"]["innerHTML"].count('class="tag">REL'), 2)
+        self.assertIn("8.8", e["card-wind"]["innerHTML"])
+        self.assertIn("s-red", e["card-sea"]["innerHTML"])
+        self.assertIn("rapid fall", e["card-weather"]["innerHTML"])
+        self.assertIn("s-amber", e["card-weather"]["innerHTML"])
+        self.assertIn("CAP 437 max", e["card-motion"]["innerHTML"])
+        self.assertIn("0.25", e["card-current"]["innerHTML"])
+        self.assertEqual(e["card-wind"]["className"], "card")
+        self.assertIn("stroke-dasharray", e["trend-wind"]["innerHTML"])
+        self.assertIn("<path", e["trend-sea"]["innerHTML"])
+        self.assertEqual(e["health"]["innerHTML"].count("LIVE"), 4)
+
+    def test_no_limits_hides_strip(self):
+        e = _overview({"limits": None})
+        self.assertEqual(e["limits-strip"]["innerHTML"], "")
+        self.assertNotIn("stroke-dasharray", e["trend-wind"]["innerHTML"])
+
+    def test_stale_source_greyed(self):
+        e = _overview({"stale": {**{k: False for k in FRESHNESS}, "wave_tide": True},
+                       "wave_tide": {"age_seconds": 42.0, "latest_wave": None, "latest_tide": None}})
+        self.assertEqual(e["card-sea"]["className"], "card stale")
+        self.assertIn("STALE \u00b7 42 s", e["card-sea"]["innerHTML"])
+        self.assertEqual(e["card-wind"]["className"], "card")
+        self.assertEqual(e["sources-chip"]["textContent"], "3/4 sources live")
+        self.assertIn("Wave/Tide: STALE \u00b7 42 s", e["health"]["innerHTML"])
+
+    def test_missing_data_shows_dash(self):
+        e = _overview({"limits": None}, drop=("wave_tide", "current", "motion", "weather"))
+        for card in ("card-wind", "card-sea", "card-weather", "card-motion", "card-current"):
+            html = e[card]["innerHTML"]
+            self.assertIn("\u2014", html, card)
+            for bad in ("NaN", "undefined", "null"):
+                self.assertNotIn(bad, html, card)
+
+    def test_empty_or_missing_history(self):
+        for hist in ({"window_s": 10800, "weather": [], "wave": []}, None):
+            e = _overview(hist=hist)
+            self.assertIn("No history yet", e["trend-wind"]["innerHTML"])
+            self.assertIn("No history yet", e["trend-sea"]["innerHTML"])
+
+    def test_no_state_renders(self):
+        script = re.findall(r"<script>(.*?)</script>", MODERN_HTML, re.S)[0]
+        out = json.loads(_node_run(_OVERVIEW_STUB + script + "\nstate=null;hist=null;renderOverview();console.log(JSON.stringify(els));"))
+        self.assertEqual(out["sources-chip"]["textContent"], "0/4 sources live")
+        self.assertIn("NO DATA", out["health"]["innerHTML"])
+
+    def test_light_theme_uses_variables_only(self):
+        self.assertIn(':root[data-theme="light"]', MODERN_HTML)
+        self.assertNotRegex(re.findall(r"<style>(.*?)</style>", MODERN_HTML, re.S)[0].split(":root[data-theme")[1], r"#0b1220")
 
 
 class DemoIni(unittest.TestCase):
