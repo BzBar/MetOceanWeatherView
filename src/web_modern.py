@@ -8,7 +8,7 @@ MODERN_HTML = r"""<!doctype html>
 <title>MetOcean Overview</title>
 <style>
 :root{--bg:#0b1220;--panel:#121c2f;--text:#e6ebf4;--muted:#8a97ad;--line:#22304a;--accent:#009DD9;--navy:#0B2D71;--red:#E21836;--amber:#FAAB18;--green:#769231}
-:root[data-theme="light"]{--bg:#f2f4f8;--panel:#ffffff;--text:#13203a;--muted:#5d6b84;--line:#d3d9e4}
+:root[data-theme="light"]{--bg:#f2f4f8;--panel:#ffffff;--text:#13203a;--muted:#5d6b84;--line:#d3d9e4;--amber:#B87500;--green:#5E7525}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",system-ui,sans-serif}
 header{display:flex;align-items:center;gap:18px;padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
