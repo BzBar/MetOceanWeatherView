@@ -42,6 +42,7 @@ Legend: **PASS** = verified against SPEC goldens/behaviour · **PASS-synthetic**
 * **Spec text fixes:** pressure golden `1006→1002.1238` (kept as expectedFailure); TSS1 regex missing space; DepthSD golden extra digit (2e-18, harmless).
 * **Unspecified geometry** (label/tick positions, needle tails, rose draw order, heave-tank size) chosen by the implementer; pixel parity with the original is not verified.
 * **Fonts:** Segoe UI is kept in code; macOS substitutes a fallback font.
+* **Web routes (Phase 3, T22):** `/` now serves the Modern app shell and the verified Phase 1 page moved unchanged to `/classic`; new `/api/modern` added. This deliberately deviates from SPEC 6.B §3 (`/` = Classic). `/api/state` is unchanged. See `docs/PHASE3_DESIGN.md` §2.
 * **Extra:** `pythonnet` declared as optional extra `.[windows]` (undeclared in the original).
 
 ## 4. Open low issues (not fixed by design of the review rules)

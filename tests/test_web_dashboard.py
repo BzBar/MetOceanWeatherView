@@ -88,7 +88,7 @@ class SpecTests(unittest.TestCase):
         dashboard = LocalWebDashboard(model, "127.0.0.1", 0)
         dashboard.start()
         try:
-            with urlopen(dashboard.address + "/", timeout=5) as r:
+            with urlopen(dashboard.address + "/classic", timeout=5) as r:
                 self.assertIn("METRTGEN2 / LOCAL READ-ONLY VIEW", r.read().decode("utf-8"))
             with urlopen(dashboard.address + "/api/state", timeout=5) as r:
                 body = r.read().decode("utf-8")
@@ -119,7 +119,7 @@ class HttpSurfaceTests(unittest.TestCase):
             conn.close()
 
     def test_root_html_headers(self):
-        status, headers, body = self.request("GET", "/")
+        status, headers, body = self.request("GET", "/classic")
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Type"], "text/html; charset=utf-8")
         self.assertEqual(headers["Cache-Control"], "no-store")
@@ -139,7 +139,7 @@ class HttpSurfaceTests(unittest.TestCase):
         self.assertEqual(json.loads(text)["connection_status"], "error")
 
     def test_other_paths_404(self):
-        for path in ("/favicon.ico", "/?x=1", "/api/state/", "/api/state?x=1"):
+        for path in ("/favicon.ico", "/?x=1", "/classic/", "/classic?x=1", "/api/state/", "/api/state?x=1"):
             status, headers, body = self.request("GET", path)
             self.assertEqual(status, 404, path)
             self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")

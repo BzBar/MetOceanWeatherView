@@ -9,10 +9,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFrame, QGridLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QMainWindow, QScrollArea, QSizePolicy, QTableWidget,
+                               QHeaderView, QLabel, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from acquisition_runtime import AcquisitionRuntime
@@ -1180,6 +1180,9 @@ class OperatorMainWindow(QMainWindow):
         self.sensor_tabs = SensorTabs(settings)
         layout.addWidget(self.title)
         layout.addWidget(self.status_bar)
+        open_web = QPushButton("Open web dashboard")
+        open_web.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.web_dashboard.address)))
+        layout.addWidget(open_web, 0, Qt.AlignRight)
         layout.addWidget(self.sensor_tabs, 1)
         self.setCentralWidget(central)
 
@@ -1219,10 +1222,13 @@ def main(config_path=None) -> None:
     runtime.start()
     web_bind_address = os.environ.get("METRTGEN2_WEB_BIND_ADDRESS", "0.0.0.0")
     web_port = int(os.environ.get("METRTGEN2_WEB_PORT", settings.dashboard.port))
-    motion_sensor = next((s for s in settings.sensors if s.section.casefold() == "motion_source"), None)
-    motion_freshness = motion_sensor.freshness_threshold_seconds if motion_sensor else 60.0
-    web_dashboard = LocalWebDashboard(runtime.model, web_bind_address, web_port,
-                                      settings.tide_wave.head_depth, motion_freshness)
+    by_section = {s.section.casefold(): s.freshness_threshold_seconds for s in settings.sensors}
+    freshness = {key: by_section[section] for key, section in
+                 (("met", "met_source"), ("wave_tide", "tidewave_source"), ("current", "current_source"),
+                  ("motion", "motion_source")) if section in by_section}
+    web_dashboard = LocalWebDashboard(runtime.model, web_bind_address, web_port, settings.tide_wave.head_depth,
+                                      freshness.get("motion", 60.0),
+                                      settings.amol.location_name if settings.amol else "", freshness)
     web_dashboard.start()
     app = QApplication(sys.argv)
     window = OperatorMainWindow(settings, runtime, web_dashboard)

@@ -12,6 +12,7 @@ from shared_model import SharedInputModel
 from wave_tide import (CURRENT_PARAMETER_DEFINITIONS, TIDE_PARAMETER_DEFINITIONS,
                        WAVE_PARAMETER_DEFINITIONS, WaveTideRecord, derive_current_vector,
                        display_unit)
+from web_modern import MODERN_HTML
 
 DEFAULT_FRESHNESS_SECONDS = 60.0
 
@@ -761,15 +762,37 @@ def snapshot_payload(model: SharedInputModel, tide_sensor_depth: Optional[float]
     }
 
 
+# Shipped-INI FreshnessThresholdSeconds per source (PHASE3_DESIGN §5); motion is overridden by the caller.
+DEFAULT_SOURCE_FRESHNESS = {"met": 5.0, "wave_tide": 1800.0, "current": 900.0, "motion": DEFAULT_FRESHNESS_SECONDS}
+
+
+def modern_payload(model: SharedInputModel, tide_sensor_depth: Optional[float], location_name: str,
+                   freshness_seconds: dict) -> dict:
+    payload = snapshot_payload(model, tide_sensor_depth, freshness_seconds["motion"])
+    ages = {"met": payload["data_age_seconds"],
+            "wave_tide": (payload["wave_tide"] or {}).get("age_seconds"),
+            "current": (payload["current"] or {}).get("age_seconds"),
+            "motion": (payload["motion"] or {}).get("age_seconds")}
+    payload["location_name"] = location_name
+    payload["freshness_seconds"] = freshness_seconds
+    payload["stale"] = {key: ages[key] is None or ages[key] > freshness_seconds[key] for key in ages}
+    return payload
+
+
 def _handler_type(model: SharedInputModel, tide_sensor_depth: Optional[float],
-                  motion_freshness_seconds: float) -> type:
+                  freshness_seconds: dict, location_name: str) -> type:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             # Exact match: query strings and other paths are 404.
             if self.path == "/":
+                self._send(200, "text/html; charset=utf-8", MODERN_HTML.encode("utf-8"))
+            elif self.path == "/classic":
                 self._send(200, "text/html; charset=utf-8", WEB_DASHBOARD_HTML.encode("utf-8"))
-            elif self.path == "/api/state":
-                payload = snapshot_payload(model, tide_sensor_depth, motion_freshness_seconds)
+            elif self.path in ("/api/state", "/api/modern"):
+                if self.path == "/api/state":
+                    payload = snapshot_payload(model, tide_sensor_depth, freshness_seconds["motion"])
+                else:
+                    payload = modern_payload(model, tide_sensor_depth, location_name, freshness_seconds)
                 body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
                 self._send(200, "application/json; charset=utf-8", body)
             else:
@@ -792,9 +815,12 @@ def _handler_type(model: SharedInputModel, tide_sensor_depth: Optional[float],
 class LocalWebDashboard:
     def __init__(self, model: SharedInputModel, bind_address: str, port: int,
                  tide_sensor_depth: Optional[float] = None,
-                 motion_freshness_seconds: float = DEFAULT_FRESHNESS_SECONDS):
+                 motion_freshness_seconds: float = DEFAULT_FRESHNESS_SECONDS,
+                 location_name: str = "", freshness_seconds: Optional[dict] = None):
+        freshness = {**DEFAULT_SOURCE_FRESHNESS, "motion": motion_freshness_seconds,
+                     **(freshness_seconds or {})}
         self._server = ThreadingHTTPServer(
-            (bind_address, port), _handler_type(model, tide_sensor_depth, motion_freshness_seconds))
+            (bind_address, port), _handler_type(model, tide_sensor_depth, freshness, location_name))
         self._server.daemon_threads = True
         self._thread = Thread(target=self._server.serve_forever, name="metrtgen2-web-dashboard",
                               daemon=True)

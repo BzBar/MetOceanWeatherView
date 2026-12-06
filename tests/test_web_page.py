@@ -174,7 +174,7 @@ class MeteorologyTests(unittest.TestCase):
         dashboard = LocalWebDashboard(model, "127.0.0.1", 0)
         dashboard.start()
         try:
-            with urlopen(dashboard.address + "/", timeout=5) as r:
+            with urlopen(dashboard.address + "/classic", timeout=5) as r:
                 self.assertEqual(r.read().decode("utf-8"), HTML)
         finally:
             dashboard.stop()
