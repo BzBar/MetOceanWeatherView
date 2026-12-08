@@ -169,6 +169,20 @@ class WindowTest(unittest.TestCase):
         self.window.overview.update_snapshot(None)
         self.window._timer.stop()
 
+    def test_wave_and_tide_tabs_become_one_web_tab(self):
+        urls = []
+        win = OperatorMainWindow(tab_settings(SensorConfig(section="Wave_Source", data_format="DWR"),
+                                              SensorConfig(section="Tide_Source", data_format="Tide")),
+                                 FakeRuntime([]), FakeWeb([]), lambda url: urls.append(url) or QWidget())
+        tabs = win.sensor_tabs.tabs
+        titles = [tabs.tabText(i) for i in range(tabs.count())]
+        self.assertEqual(titles.count("Waves & Tide"), 1)
+        self.assertNotIn("Wave", titles)
+        self.assertNotIn("Tide", titles)
+        self.assertIn("http://localhost:8501/#embed-waves", urls)
+        self.assertIs(tabs.widget(titles.index("Waves & Tide")), win.waves)
+        win._timer.stop()
+
     def test_overview_zoom_fits_1080p_design(self):
         zoom = pyside_dashboard.OverviewPage.zoom_for
         self.assertEqual(zoom(1920, 1080), 1.0)

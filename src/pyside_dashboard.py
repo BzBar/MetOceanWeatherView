@@ -1228,6 +1228,15 @@ class OperatorMainWindow(QMainWindow):
             meteorology.deleteLater()
             self.weather = WebTabPage(overview_url(web_dashboard.address, "weather"), overview_view_factory)
             self.sensor_tabs.tabs.insertTab(index, self.weather, "Weather")
+        old_pages = [p for p in self.sensor_tabs.pages if isinstance(p, (WavePage, TidePage))]
+        if old_pages:  # one web Waves & Tide page replaces the Qt Wave and Tide pages
+            index = min(self.sensor_tabs.tabs.indexOf(p) for p in old_pages)
+            for page in old_pages:
+                self.sensor_tabs.tabs.removeTab(self.sensor_tabs.tabs.indexOf(page))
+                self.sensor_tabs.pages.remove(page)
+                page.deleteLater()
+            self.waves = WebTabPage(overview_url(web_dashboard.address, "waves"), overview_view_factory)
+            self.sensor_tabs.tabs.insertTab(index, self.waves, "Waves & Tide")
         self.sensor_tabs.tabs.setCurrentIndex(0)
         layout.addWidget(self.title)
         layout.addWidget(self.status_bar)
