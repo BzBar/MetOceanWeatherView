@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+from motion import CAP437_WINDOW_SIZE
+
 
 def _summary(summary):
     if summary is None:
@@ -13,7 +15,8 @@ def _summary(summary):
     return d
 
 
-def motion_view(state, freshness_seconds=60.0, now=None):
+def motion_view(state, freshness_seconds=60.0, now=None, limits=None):
+    """limits: OperationalLimits or None; a missing Pitch/Roll/HeaveLimit ignores that axis."""
     if state is None:
         return None
     now = now or datetime.now(timezone.utc)
@@ -21,6 +24,8 @@ def motion_view(state, freshness_seconds=60.0, now=None):
     age = None if updated is None else max(0.0, (now - updated).total_seconds())
     latest = state.latest
     cap = state.cap437
+    lim = (limits.limits if limits else {}).get
+    exceed = None if cap is None else cap.last_exceed(lim("PitchLimit"), lim("RollLimit"), lim("HeaveLimit"))
     return {
         "status": state.status,
         "error": state.error,
@@ -36,7 +41,9 @@ def motion_view(state, freshness_seconds=60.0, now=None):
         "cap437": None if cap is None else {
             "text": cap.text, "entries": cap.entries, "minutes": cap.minutes,
             "roll_min": cap.roll_min, "roll_max": cap.roll_max, "pitch_max": cap.pitch_max,
-            "pitch_min": cap.pitch_min, "max_heave": cap.max_heave},
+            "pitch_min": cap.pitch_min, "max_heave": cap.max_heave,
+            "last_exceed_utc": None if exceed is None else exceed.isoformat(),
+            "window_seconds": CAP437_WINDOW_SIZE},
         "counts": {"valid": state.valid_count, "rejected": state.rejected_count,
                    "unsettled": state.unsettled_count},
         "statistics": {"window": _summary(state.current_window),

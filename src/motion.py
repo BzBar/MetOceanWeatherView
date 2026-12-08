@@ -135,10 +135,24 @@ class Cap437Snapshot:
     pitch_max: Optional[float]
     pitch_min: Optional[float]
     max_heave: Optional[float]
+    cells: tuple = ()
+
+    def last_exceed(self, pitch_lim, roll_lim, heave_lim) -> Optional[datetime]:
+        return _last_exceed(self.cells, pitch_lim, roll_lim, heave_lim)
+
+
+def _last_exceed(cells, pitch_lim, roll_lim, heave_lim) -> Optional[datetime]:
+    """Second of the newest cell over a limit; a None limit ignores that axis."""
+    for c in reversed(cells):
+        if ((roll_lim is not None and (abs(c[0]) > roll_lim or abs(c[1]) > roll_lim))
+                or (pitch_lim is not None and (abs(c[2]) > pitch_lim or abs(c[3]) > pitch_lim))
+                or (heave_lim is not None and c[4] is not None and c[4] > heave_lim)):
+            return c[5]
+    return None
 
 
 class Cap437Window:
-    """Ring of per-second cells (roll_min, roll_max, pitch_max, pitch_min, max_heave(|h|<=20))."""
+    """Ring of per-second cells (roll_min, roll_max, pitch_max, pitch_min, max_heave(|h|<=20), second)."""
 
     def __init__(self, size: int = CAP437_WINDOW_SIZE) -> None:
         self._cells: deque = deque(maxlen=size)
@@ -153,13 +167,16 @@ class Cap437Window:
         self._second = second
         h = abs(record.heave) if abs(record.heave) <= HEAVE_LIMIT else None
         if self._cell is None:
-            self._cell = [record.roll, record.roll, record.pitch, record.pitch, h]
+            self._cell = [record.roll, record.roll, record.pitch, record.pitch, h, second]
             return
         c = self._cell
         c[0], c[1] = min(c[0], record.roll), max(c[1], record.roll)
         c[2], c[3] = max(c[2], record.pitch), min(c[3], record.pitch)
         if h is not None:
             c[4] = h if c[4] is None else max(c[4], h)
+
+    def last_exceed(self, pitch_lim, roll_lim, heave_lim) -> Optional[datetime]:
+        return _last_exceed(self._cells, pitch_lim, roll_lim, heave_lim)
 
     def snapshot(self) -> Optional[Cap437Snapshot]:
         if not self._cells:
@@ -171,7 +188,7 @@ class Cap437Window:
             entries=entries, minutes=minutes, text=f"CAP 437 (Max over last {minutes:.1f} mins)",
             roll_min=min(c[0] for c in self._cells), roll_max=max(c[1] for c in self._cells),
             pitch_max=max(c[2] for c in self._cells), pitch_min=min(c[3] for c in self._cells),
-            max_heave=max(heaves) if heaves else None)
+            max_heave=max(heaves) if heaves else None, cells=tuple(self._cells))
 
 
 def _second(record: MotionRecord) -> datetime:

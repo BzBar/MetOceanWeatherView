@@ -738,7 +738,8 @@ def _definitions(defs) -> list:
 
 
 def snapshot_payload(model: SharedInputModel, tide_sensor_depth: Optional[float] = None,
-                     motion_freshness_seconds: float = DEFAULT_FRESHNESS_SECONDS) -> dict:
+                     motion_freshness_seconds: float = DEFAULT_FRESHNESS_SECONDS,
+                     limits: Optional[OperationalLimits] = None) -> dict:
     """JSON-ready state; raw messages and last_error are never included."""
     snapshot = model.snapshot()
     weather = snapshot.weather
@@ -753,7 +754,7 @@ def snapshot_payload(model: SharedInputModel, tide_sensor_depth: Optional[float]
         "weather": weather_payload,
         "wave_tide": _wave_tide_payload(snapshot.wave_tide),
         "current": _current_payload(snapshot.current),
-        "motion": motion_view(snapshot.motion, motion_freshness_seconds),
+        "motion": motion_view(snapshot.motion, motion_freshness_seconds, limits=limits),
         "tide_sensor_depth": tide_sensor_depth,
         "parameter_definitions": {
             "wave": _definitions(WAVE_PARAMETER_DEFINITIONS),
@@ -770,7 +771,7 @@ DEFAULT_SOURCE_FRESHNESS = {"met": 5.0, "wave_tide": 1800.0, "current": 900.0, "
 def modern_payload(model: SharedInputModel, tide_sensor_depth: Optional[float], location_name: str,
                    freshness_seconds: dict, limits: Optional[OperationalLimits] = None,
                    current_slice_seconds: float = 10.0) -> dict:
-    payload = snapshot_payload(model, tide_sensor_depth, freshness_seconds["motion"])
+    payload = snapshot_payload(model, tide_sensor_depth, freshness_seconds["motion"], limits)
     ages = {"met": payload["data_age_seconds"],
             "wave_tide": (payload["wave_tide"] or {}).get("age_seconds"),
             "current": (payload["current"] or {}).get("age_seconds"),

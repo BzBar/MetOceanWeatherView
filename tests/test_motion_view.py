@@ -2,7 +2,8 @@
 import unittest
 from datetime import timedelta
 
-from motion import MotionSnapshot, parse_tss1_line
+from config import OperationalLimits
+from motion import MotionRecord, MotionSnapshot, parse_tss1_line
 from motion_fixtures import GOLDEN_40, T0, golden_times
 from motion_view import motion_view
 from shared_model import SharedInputModel
@@ -16,6 +17,35 @@ def golden_state():
         r = parse_tss1_line(line, t)
         m.publish_motion(r) if r else m.reject_motion()
     return m
+
+
+def rec(t, roll=0.0):
+    return MotionRecord(heave=0.0, pitch=0.0, roll=roll, settled=True, received_at=t)
+
+
+class LimitsTests(unittest.TestCase):
+    def test_last_exceed_uses_limits_and_ignores_missing_axis(self):
+        m = SharedInputModel()
+        for i, roll in enumerate((1.0, 6.0, 1.0, 1.0)):
+            m.publish_motion(rec(T0 + timedelta(seconds=i), roll=roll))
+        st = m.snapshot().motion
+        lim = lambda **k: OperationalLimits(0.8, k)
+        self.assertEqual(motion_view(st, now=T0, limits=lim(RollLimit=5.0))["cap437"]["last_exceed_utc"],
+                         (T0 + timedelta(seconds=1)).isoformat())
+        self.assertIsNone(motion_view(st, now=T0, limits=lim(PitchLimit=5.0))["cap437"]["last_exceed_utc"])
+        self.assertIsNone(motion_view(st, now=T0)["cap437"]["last_exceed_utc"])
+
+    def test_modern_payload_passes_ini_limits(self):
+        # end to end: the [Operational_Limits] limits given to modern_payload reach cap437.last_exceed_utc
+        from web_dashboard import modern_payload
+        m = SharedInputModel()
+        for i, roll in enumerate((1.0, 6.0, 1.0, 1.0)):
+            m.publish_motion(rec(T0 + timedelta(seconds=i), roll=roll))
+        fresh = {"met": 60, "wave_tide": 60, "current": 60, "motion": 60}
+        on = modern_payload(m, None, "", fresh, OperationalLimits(0.8, {"RollLimit": 5.0}))["motion"]["cap437"]
+        self.assertEqual(on["last_exceed_utc"], (T0 + timedelta(seconds=1)).isoformat())
+        self.assertEqual(on["window_seconds"], 600)
+        self.assertIsNone(modern_payload(m, None, "", fresh)["motion"]["cap437"]["last_exceed_utc"])
 
 
 class MotionViewTests(unittest.TestCase):
@@ -46,7 +76,8 @@ class MotionViewTests(unittest.TestCase):
         self.assertIsNone(v["logging_enabled"])
         self.assertEqual(v["cap437"], {"text": "CAP 437 (Max over last 0.1 mins)", "entries": 3,
                                        "minutes": 0.05, "roll_min": 1.41, "roll_max": 1.42,
-                                       "pitch_max": -0.4, "pitch_min": -0.41, "max_heave": 0.0})
+                                       "pitch_max": -0.4, "pitch_min": -0.41, "max_heave": 0.0,
+                                       "last_exceed_utc": None, "window_seconds": 600})
         self.assertEqual(v["counts"], {"valid": 39, "rejected": 1, "unsettled": 0})
         self.assertEqual(v["statistics"], {"window": {
             "record_time": "2026-01-01T00:00:03.900000+00:00", "count": 39, "heave_count": 39,

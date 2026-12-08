@@ -167,7 +167,7 @@ class ModernPage(unittest.TestCase):
         self.assertIn("body.embed header,body.embed nav{display:none}", MODERN_HTML)
         script = re.findall(r"<script>(.*?)</script>", MODERN_HTML, re.S)[0]
         for hash_, embedded, shown in (("#embed", True, "overview"), ("#embed-weather", True, "weather"),
-                                       ("#embed-waves", True, "waves"), ("#embed-current", True, "current"), ("#embed-bogus", True, "overview"),
+                                       ("#embed-waves", True, "waves"), ("#embed-current", True, "current"), ("#embed-motion", True, "motion"), ("#embed-bogus", True, "overview"),
                                        ("#weather", False, "weather")):
             with self.subTest(hash=hash_):
                 stub = _OVERVIEW_STUB.replace("const location={hash:''};", f"const location={{hash:'{hash_}'}};")
@@ -686,68 +686,215 @@ class CurrentRender(unittest.TestCase):
         self.assertIn("<circle", e["c-depth"]["innerHTML"])
 
 
-MOTION_IDS = ("m-now", "m-dials", "m-cap", "m-trend-incl", "m-trend-heave", "m-stats")
+MOTION_IDS = ("m-ship", "m-now", "m-pr", "m-hv", "m-win", "m-min", "m-cap")
+OLD_MOTION_IDS = ("m-pitch", "m-roll", "m-heave", "m-dials", "m-trend-incl", "m-trend-heave", "m-stats")
 _MOTLIM = {"overall": "red", "items": [
     {"key": "PitchLimit", "label": "Pitch", "unit": "deg", "value": 3.5, "limit": 3.0, "status": "red"},
     {"key": "RollLimit", "label": "Roll", "unit": "deg", "value": 1.0, "limit": 3.0, "status": "green"},
     {"key": "HeaveLimit", "label": "Heave", "unit": "m", "value": 1.7, "limit": 2.0, "status": "amber"}]}
 
 
+def _stats(n):
+    return {"count": n, **{f"{k}_{f}": v for k, vs in (("pitch", (0.5, -1.5, 2.5)), ("roll", (0.1, -0.2, 0.3)), ("heave", (0.2, -0.4, 0.6)))
+                           for f, v in zip(("avg", "min", "max"), vs)}}
+
+
+def _motion(pitch, roll, heave):
+    hist = [{"time": f"2026-11-03T21:00:{i:02d}+00:00", "pitch": pitch * (-1) ** i, "roll": roll * (-1) ** i, "heave": heave * (-1) ** i}
+            for i in range(30)]
+    return {"age_seconds": 1.0, "latest": {"pitch": 3.5, "roll": 1.0, "heave": 1.7, "sensor_settled": True}, "history": hist,
+            "statistics": {"window": _stats(120), "last_minute": _stats(60)},
+            "cap437": {"roll_max": 1.5, "roll_min": -1.2, "pitch_max": 2.5, "pitch_min": -2.25, "max_heave": 0.75, "entries": 10, "minutes": 10.04}}
+
+
+NOW = 1_800_000_000
+
+
 class MotionRender(unittest.TestCase):
     def run_motion(self, patch=None, drop=(), motion=None):
-        real = modern_payload(_current_motion_model(), None, "", FRESHNESS)["motion"]
-        return _tab("renderMotion()", {"motion": motion or real, "limits": _MOTLIM, **(patch or {})}, drop)
+        return _tab("renderMotion()", {"motion": motion or _motion(3.0, 1.0, 1.9), "limits": _MOTLIM, **(patch or {})}, drop)
 
     def test_dom_ids(self):
         for i in MOTION_IDS:
             self.assertIn(f'id="{i}"', MODERN_HTML)
+        for i in OLD_MOTION_IDS:
+            self.assertNotIn(f'id="{i}"', MODERN_HTML)
 
-    def test_full_render(self):
+    def test_scene_and_instruments(self):
         e = self.run_motion()
         for i in MOTION_IDS:
-            self.assertTrue(e[i]["className"].startswith("tile s"), i)
-        now = e["m-now"]["innerHTML"]
-        self.assertIn("s-red", now); self.assertIn("s-amber", now)
-        self.assertRegex(now, r"Settled|Not Settled")
-        self.assertIn("Pitch 3.5/3 deg", now)
-        self.assertEqual(e["m-dials"]["innerHTML"].count("<svg"), 3)  # pitch + roll clinometer, heave tank
-        self.assertIn("Pitch Clinometer", e["m-dials"]["innerHTML"])
-        self.assertIn('fill="var(--red)"', e["m-dials"]["innerHTML"])  # needle coloured by limit status
-        self.assertIn("CAP 437 Maxima", e["m-cap"]["innerHTML"])
-        self.assertIn("Roll Max", e["m-cap"]["innerHTML"])
-        self.assertRegex(e["m-trend-heave"]["innerHTML"], r'class="y-unit"[^>]*>m<')
-        for i in ("m-trend-incl", "m-trend-heave"):
-            self.assertIn("<path", e[i]["innerHTML"], i)
-            self.assertIn('fill="var(--red)" opacity=".15"', e[i]["innerHTML"], i)
-        self.assertIn("Window (", e["m-stats"]["innerHTML"])
-        self.assertIn("Last Minute (", e["m-stats"]["innerHTML"])
-        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null|Infinity")
+            self.assertTrue(e[i]["className"].startswith("pn"), i)
+        sc, n = e["m-ship"]["innerHTML"], e["m-now"]["innerHTML"]
+        self.assertNotIn("Clinometer", sc + n)
+        # one sea: side view (pitch + heave) and stern view (roll); +heave 1.7 m at 15 px/m lifts both hulls
+        self.assertIn('class="ship-side" data-mv="m-side" style="transform:translate(400px,179.5px) rotate(-3.5deg)', sc)
+        self.assertIn('class="ship-stern" data-mv="m-stern" style="transform:translate(985px,179.5px) rotate(1.0deg)', sc)
+        self.assertIn('class="sea"', sc)
+        self.assertIn("Side View (Pitch / Heave)", sc)
+        self.assertIn("Stern View (Roll)", sc)
+        # CAP 437 instrument card
+        self.assertEqual(n.count('class="pend-dial"'), 2)
+        self.assertIn("rotate(-10.5deg)", n)  # pitch needle: 3.5 deg x 3 dial scale
+        self.assertNotIn("cap-leg", n)  # legend removed: the charts carry it
+        # +-30 sit on the horizontal through the pivot (cy 96, label baseline +5)
+        self.assertEqual(n.count('class="dial-num" x="142.0" y="101.0"'), 2)
+        self.assertEqual(n.count('class="dial-num" x="58.0" y="101.0"'), 2)
+        self.assertIn('stroke="var(--red)" stroke-width="7"', n)  # pitch 3.5 over 3: safe arc turns red
+        self.assertIn('stroke="var(--green)" stroke-width="7"', n)  # roll within: green
+        self.assertIn(">+3.50\u00b0<", n)
+        self.assertIn(">+1.00\u00b0<", n)
+        self.assertIn(">1.70 m<", n)
+        self.assertEqual(n.count('class="hv-lim"'), 2)
+        self.assertIn('class="hv-level"', n)
+        self.assertRegex(n, r'chip hchip s-red pulse"><svg.*?</svg>Limit Exceeded \u00b7 Wave-Off<')  # pitch 3.5 > 3
+        self.assertIn("<span>Pitch Range</span><b>2.5\u00b0 / -2.3\u00b0</b>", n)
+        self.assertIn("<span>Roll Range</span><b>1.5\u00b0 / -1.2\u00b0</b>", n)
+        self.assertIn("<span>Max Heave</span><b>0.75 m</b>", n)
+        self.assertIn("Entries 10 \u00b7 Last 10.0 Mins", n)
 
-    def test_no_limits_no_bands_or_sectors(self):
+    def test_clamp_and_missing(self):
+        m = _motion(3.0, 1.0, 1.9)
+        m["latest"].update(pitch=45.0, roll=-50.0, heave=None)
+        e = self.run_motion(motion=m)
+        self.assertIn("translate(400px,205.0px) rotate(-30.0deg)", e["m-ship"]["innerHTML"])
+        self.assertIn("translate(985px,205.0px) rotate(-30.0deg)", e["m-ship"]["innerHTML"])
+        self.assertNotIn('class="hv-level"', e["m-now"]["innerHTML"])
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined")
+
+    def chip(self, pitch=1.0, exceed_ago=None, stale=False, sensor=True, **kw):
+        m = _motion(3.0, 1.0, 1.9)
+        m["latest"].update(pitch=pitch, roll=1.0, heave=0.5, sensor_settled=sensor)
+        if exceed_ago is not None:
+            m["cap437"].update(window_seconds=600, last_exceed_utc=datetime.fromtimestamp(NOW - exceed_ago, timezone.utc).isoformat())
+        n = _tab("renderMotion()", {"motion": m, "limits": _MOTLIM, "stale": {**{k: False for k in FRESHNESS}, "motion": stale}},
+                 nowOverride=NOW * 1000)["m-now"]["innerHTML"]
+        return re.search(r'<span class="chip hchip (s-\w+)( pulse)?"><svg.*?</svg>(.*?)</span>', n).groups(), n
+
+    def test_traffic_light_states(self):
+        self.assertEqual(self.chip(pitch=3.5)[0], ("s-red", " pulse", "Limit Exceeded \u00b7 Wave-Off"))
+        self.assertEqual(self.chip(exceed_ago=120)[0], ("s-amber", None, "Settling \u00b7 08:00"))  # 600 - 120 s
+        self.assertEqual(self.chip(pitch=2.5)[0], ("s-amber", None, "Caution \u00b7 Near Limit"))  # >= 80 % of 3
+        self.assertEqual(self.chip(exceed_ago=120, pitch=2.5)[0][2], "Settling \u00b7 08:00")  # settling wins
+        self.assertEqual(self.chip(exceed_ago=601)[0], ("s-green", None, "Helideck Settled"))  # window rolled past
+        self.assertEqual(self.chip()[0], ("s-green", None, "Helideck Settled"))
+        self.assertEqual(self.chip(stale=True)[0], ("s-unknown", None, "Settled \u2014"))
+        self.assertEqual(self.chip(exceed_ago=599)[0][2], "Settling \u00b7 00:01")
+
+    def test_chip_caption_and_sensor_chip(self):
+        g, n = self.chip(sensor=False)
+        self.assertIn("10-Min Window \u00b7 Heave = Displacement (Not Heave Rate)", n)
+        self.assertIn('chip sens s-amber">Sensor Not Settled<', n)
+        self.assertIn('chip sens s-green">Sensor Settled<', self.chip()[1])
+        self.assertIn("@media (prefers-reduced-motion:reduce){.hchip.pulse{animation:none}}", MODERN_HTML)
+
+    def test_theme_dials_range_marks_and_sea(self):
+        e = self.run_motion()
+        n, sc = e["m-now"]["innerHTML"], e["m-ship"]["innerHTML"]
+        self.assertIn('fill="var(--panel)" stroke="var(--line)"', n)
+        self.assertNotRegex(re.sub(r'="#(?:5AA9E6|E8622C|2BB3B1)"', "", n), r'(?:fill|stroke)="#')
+        self.assertEqual(n.count('class="range-mark"'), 4)  # min + max on each dial
+        self.assertEqual(n.count('class="range-arc"'), 2)
+        self.assertNotIn('class="range-off"', n)
+        m = _motion(3.0, 1.0, 1.9)
+        m["cap437"].update(pitch_max=45.0, roll_min=-40.0)
+        n = self.run_motion(motion=m)["m-now"]["innerHTML"]
+        self.assertEqual(n.count('class="range-off"'), 2)  # pitch max and roll min clamped at 30 deg
+        self.assertIn(":not(.pend-dial):not(.heave-bar){background:#fff", MODERN_HTML)
+        self.assertNotIn("sea-drift", MODERN_HTML)
+        for t in ("\u25c0 Stern", "Bow \u25b6", "Port", "Starboard", "Looking Forward"):
+            self.assertIn(f">{t}</text>", sc)
+        self.assertNotRegex(sc, r">[PS]</text>")
+
+    def test_motion_tables_match_params_template(self):
+        for sel in ("#m-win .ot th", "#m-min .ot th", "#m-cap .ot th"):
+            self.assertRegex(MODERN_HTML, re.escape(sel) + r"[^{]*\{font-weight:700;color:var\(--text\)\}")
+        self.assertIn("#m-win .ot td:first-child,#m-min .ot td:first-child{font-weight:700}", MODERN_HTML)
+        self.assertIn("#m-win .ot,#m-min .ot,#m-cap .ot{font-size:15px", MODERN_HTML)
+
+    def test_trends_fixed_scale_from_limits(self):
+        e = self.run_motion()
+        pr, hv = e["m-pr"]["innerHTML"], e["m-hv"]["innerHTML"]
+        self.assertRegex(pr, r'class="y-unit"[^>]*>\u00b0<')
+        self.assertRegex(hv, r'class="y-unit"[^>]*>m<')
+        self.assertIn(">6<", pr)  # +-2 x 3 deg limit
+        self.assertIn(">-6<", pr)
+        self.assertIn(">2.50<", hv)  # +-1.25 x 2 m limit
+        self.assertIn(">-2.50<", hv)
+        self.assertIn("CAP 437 Limit \u00b13\u00b0", pr)
+        self.assertIn("CAP 437 Limit \u00b12 m", hv)
+        for h in (pr, hv):
+            self.assertEqual(h.count('stroke-dasharray="6 4"'), 2)  # +limit and -limit
+            self.assertEqual(h.count('opacity=".15"'), 2)  # light red tint outside the limits
+            self.assertIn('clip-path="url(#clip-', h)  # values beyond the scale are clipped
+            self.assertRegex(h, r'<path d="M[\d. ]+C')  # smooth curves
+        self.assertNotIn("Limit", pr.split("<svg")[0])
+
+    def test_colour_keys_and_equal_trends(self):
+        e = self.run_motion()
+        n, pr, hv = e["m-now"]["innerHTML"], e["m-pr"]["innerHTML"], e["m-hv"]["innerHTML"]
+        for col, name in (("#5AA9E6", "Pitch"), ("#E8622C", "Roll"), ("#2BB3B1", "Heave")):
+            self.assertIn(f'<span class="ckey"><i style="background:{col}"></i>{name}</span>', n)
+        self.assertRegex(pr, r'class="ckey"[^>]*stroke="#5AA9E6".*?>Pitch</text>.*?class="ckey"[^>]*stroke="#E8622C".*?>Roll</text>')
+        self.assertRegex(hv, r'class="ckey"[^>]*stroke="#2BB3B1".*?>Heave</text>')
+        self.assertEqual(re.search(r'viewBox="0 0 (\d+)', pr).group(1), re.search(r'viewBox="0 0 (\d+)', hv).group(1))
+        self.assertIn("#m-pr,#m-hv{grid-column:span 6}", MODERN_HTML)
+        self.assertNotIn('class="ckey"', _tab("renderCurrent()", {})["c-h-surf"]["innerHTML"])
+
+    def test_scale_follows_ini_limit(self):
+        lim = json.loads(json.dumps(_MOTLIM))
+        lim["items"][0]["limit"] = 5.0
+        pr = self.run_motion({"limits": lim})["m-pr"]["innerHTML"]
+        self.assertIn(">10<", pr)  # +-2 x max(5, 3)
+        self.assertIn("CAP 437 Limit \u00b15\u00b0", pr)
+        self.assertIn("CAP 437 Limit \u00b13\u00b0", pr)
+
+    def test_other_tabs_not_smoothed(self):
+        self.assertNotRegex(_tab("renderCurrent()", {})["c-h-surf"]["innerHTML"], r'<path d="M[\d. ]+C')
+
+    def test_stats_tables(self):
+        e = self.run_motion()
+        w, m = e["m-win"]["innerHTML"], e["m-min"]["innerHTML"]
+        self.assertIn("Current Window (120)", w)
+        self.assertIn("Last Minute (60)", m)
+        for html in (w, m):
+            self.assertIn("<th>Avg</th><th>Min</th><th>Max</th>", html)
+            self.assertIn("<td>Pitch (\u00b0)</td>", html)
+            self.assertIn('<td class="v">0.50</td><td class="v">-1.50</td><td class="v">2.50</td>', html)
+            self.assertIn("<td>Heave (m)</td>", html)
+
+    def test_cap437_table(self):
+        c = self.run_motion()["m-cap"]["innerHTML"]
+        self.assertIn("CAP 437 \u00b7 Max Over Last 10.0 Mins", c)
+        self.assertIn("<th>Roll Port</th><th>Roll Stbd</th><th>Pitch Up</th><th>Pitch Down</th><th>Heave</th>", c)
+        self.assertIn('<td class="v">-1.2 \u00b0</td><td class="v">1.5 \u00b0</td><td class="v">2.5 \u00b0</td><td class="v">-2.3 \u00b0</td><td class="v">0.75 m</td>', c)
+        self.assertIn("Entries 10", c)
+
+    def test_no_limits_autoscale(self):
         e = self.run_motion({"limits": None})
-        self.assertNotIn("opacity", e["m-trend-incl"]["innerHTML"])
-        self.assertNotIn("var(--red)", e["m-dials"]["innerHTML"])
+        self.assertNotIn("CAP 437 Limit \u00b1", json.dumps(e))
+        self.assertNotIn('class="safe-arc"', e["m-now"]["innerHTML"])
+        self.assertNotIn("clip-path", e["m-pr"]["innerHTML"])
 
     def test_stale_greyed(self):
         e = self.run_motion({"stale": {**{k: False for k in FRESHNESS}, "motion": True}})
         for i in MOTION_IDS:
             self.assertTrue(e[i]["className"].endswith(" stale"), i)
-        self.assertIn("Stale", e["m-now"]["innerHTML"])
+        self.assertIn("Stale", e["m-ship"]["innerHTML"])
 
     def test_missing_shows_dash(self):
         e = _tab("renderMotion()", {"limits": None}, drop=("motion",))
         self.assertIn("\u2014", e["m-now"]["innerHTML"])
         self.assertIn("Settled \u2014", e["m-now"]["innerHTML"])
-        self.assertIn("CAP 437 \u2014", e["m-cap"]["innerHTML"])
-        self.assertIn("No History Yet", e["m-trend-incl"]["innerHTML"])
-        self.assertIn("\u2014", e["m-stats"]["innerHTML"])
-        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+        self.assertIn("CAP 437 \u00b7 \u2014", e["m-cap"]["innerHTML"])
+        self.assertIn("No History Yet", e["m-pr"]["innerHTML"])
+        self.assertIn("\u2014", e["m-win"]["innerHTML"])
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null|Infinity")
 
     def test_empty_history(self):
-        real = modern_payload(_current_motion_model(), None, "", FRESHNESS)["motion"]
-        e = self.run_motion(motion={**real, "history": []})
-        for i in ("m-trend-incl", "m-trend-heave"):
+        e = self.run_motion(motion={**_motion(3.0, 1.0, 1.9), "history": []})
+        for i in ("m-pr", "m-hv"):
             self.assertIn("No History Yet", e[i]["innerHTML"], i)
+        self.assertNotRegex(json.dumps(e), r"NaN|undefined|null|Infinity")
 
 
 class DemoIni(unittest.TestCase):

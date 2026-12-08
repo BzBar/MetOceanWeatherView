@@ -117,6 +117,28 @@ class HistoryAndCapTests(unittest.TestCase):
         self.assertEqual((s.entries, s.minutes, s.text), (600, 10.0, "CAP 437 (Max over last 10.0 mins)"))
         self.assertEqual((s.roll_min, s.max_heave), (0.0, 0.0))
 
+    def test_last_exceed(self):
+        c = Cap437Window()
+        for i in range(5):
+            c.add(rec(T0 + timedelta(seconds=i), heave=0.5, pitch=1.0, roll=1.0))
+        c.add(rec(T0 + timedelta(seconds=5), pitch=-4.0))
+        c.add(rec(T0 + timedelta(seconds=6), roll=5.0))
+        c.add(rec(T0 + timedelta(seconds=7)))
+        c.add(rec(T0 + timedelta(seconds=8)))  # closes second 7; second 8 stays pending
+        self.assertIsNone(c.last_exceed(10.0, 10.0, 10.0))
+        self.assertEqual(c.last_exceed(3.0, 10.0, 10.0), T0 + timedelta(seconds=5))
+        self.assertEqual(c.last_exceed(3.0, 4.0, 10.0), T0 + timedelta(seconds=6))
+        self.assertEqual(c.last_exceed(None, None, 0.4), T0 + timedelta(seconds=4))  # heave, newest of 0..4
+        self.assertIsNone(c.last_exceed(None, None, None))
+        self.assertEqual(c.snapshot().last_exceed(3.0, 10.0, 10.0), T0 + timedelta(seconds=5))
+
+    def test_last_exceed_drops_out_after_window_rolls(self):
+        c = Cap437Window()
+        c.add(rec(T0, roll=9.0))
+        for i in range(1, 602):
+            c.add(rec(T0 + timedelta(seconds=i)))
+        self.assertIsNone(c.last_exceed(None, 5.0, None))
+
 
 class GoldenReplayTests(unittest.TestCase):
     def test_first_40_lines_with_100ms_spacing(self):

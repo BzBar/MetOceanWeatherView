@@ -196,6 +196,19 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(any(isinstance(p, pyside_dashboard.CurrentPage) for p in win.sensor_tabs.pages))
         win._timer.stop()
 
+    def test_motion_tab_becomes_web_tab(self):
+        urls = []
+        win = OperatorMainWindow(tab_settings(SensorConfig(section="Motion_Source", data_format="TSS1")),
+                                 FakeRuntime([]), FakeWeb([]), lambda url: urls.append(url) or QWidget())
+        tabs = win.sensor_tabs.tabs
+        titles = [tabs.tabText(i) for i in range(tabs.count())]
+        self.assertEqual(titles.count("Motion"), 1)
+        self.assertIn("http://localhost:8501/#embed-motion", urls)
+        self.assertIsInstance(win.motion, pyside_dashboard.WebTabPage)
+        self.assertIs(tabs.widget(titles.index("Motion")), win.motion)
+        self.assertFalse(any(isinstance(p, pyside_dashboard.MotionPage) for p in win.sensor_tabs.pages))
+        win._timer.stop()
+
     def test_overview_zoom_fits_1080p_design(self):
         zoom = pyside_dashboard.OverviewPage.zoom_for
         self.assertEqual(zoom(1920, 1080), 1.0)
