@@ -46,7 +46,7 @@ main{padding:20px;flex:1;min-height:0}
 main[hidden]{display:none}
 main#overview:not([hidden]){display:flex;flex-direction:column;gap:6px;padding:6px 12px}
 #ov-top{display:flex;flex-direction:column;gap:3px}
-#limits-strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#limits-strip{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px}
 #limits-strip:empty,#health:empty{display:none}
 .chip{padding:3px 12px;border:1px solid var(--line);border-radius:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .chip.s-green{border-color:var(--green);color:var(--green)}.chip.s-amber{border-color:var(--amber);color:var(--amber)}
@@ -155,7 +155,7 @@ main#motion:not([hidden]){display:grid;grid-template-columns:repeat(12,1fr);grid
 <button type="button" data-tab="motion">Motion</button>
 </nav>
 <main id="overview">
-<div id="ov-top"><div id="limits-strip"></div><div id="health"></div></div>
+<div id="ov-top"><div id="health"></div></div>
 <div id="ov-grid">
 <div id="ov-wind"><section class="pn" id="ov-a1"></section><section class="pn" id="ov-a2"></section></div>
 <div id="ov-right">
@@ -164,6 +164,7 @@ main#motion:not([hidden]){display:grid;grid-template-columns:repeat(12,1fr);grid
 </div>
 </div>
 <div id="ov-tables"><section class="pn tb" id="t-met"></section><section class="pn tb" id="t-wave"></section><section class="pn tb" id="t-tide"></section><section class="pn tb" id="t-cur"></section></div>
+<div id="limits-strip"></div>
 </main>
 <main id="weather" hidden>
 <div id="wx-grid">
