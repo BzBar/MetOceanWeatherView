@@ -183,6 +183,19 @@ class WindowTest(unittest.TestCase):
         self.assertIs(tabs.widget(titles.index("Waves & Tide")), win.waves)
         win._timer.stop()
 
+    def test_current_tab_becomes_web_tab(self):
+        urls = []
+        win = OperatorMainWindow(tab_settings(SensorConfig(section="Current_Source", data_format="ADCP")),
+                                 FakeRuntime([]), FakeWeb([]), lambda url: urls.append(url) or QWidget())
+        tabs = win.sensor_tabs.tabs
+        titles = [tabs.tabText(i) for i in range(tabs.count())]
+        self.assertEqual(titles.count("Current"), 1)
+        self.assertIn("http://localhost:8501/#embed-current", urls)
+        self.assertIsInstance(win.current, pyside_dashboard.WebTabPage)
+        self.assertIs(tabs.widget(titles.index("Current")), win.current)
+        self.assertFalse(any(isinstance(p, pyside_dashboard.CurrentPage) for p in win.sensor_tabs.pages))
+        win._timer.stop()
+
     def test_overview_zoom_fits_1080p_design(self):
         zoom = pyside_dashboard.OverviewPage.zoom_for
         self.assertEqual(zoom(1920, 1080), 1.0)

@@ -67,7 +67,6 @@ main#overview:not([hidden]){display:flex;flex-direction:column;gap:6px;padding:6
 main.pg{outline:none}
 .tile .inst{margin:8px 0}
 .tag{font-size:11px;font-weight:700;border:1px solid var(--accent);color:var(--accent);border-radius:3px;padding:0 4px;margin-left:6px}
-.arr{width:34px;height:34px;color:var(--accent);flex:none}
 .sub{font-size:13px;color:var(--muted)}
 .s-green{color:var(--green)}.s-amber{color:var(--amber)}.s-red{color:var(--red)}.s-unknown{color:var(--muted)}
 .tile h2 .tag{letter-spacing:0}
@@ -75,7 +74,7 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 .tile{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:0;overflow:hidden}
 .tile h2{margin:0 0 8px;font-size:13px;letter-spacing:.08em;color:var(--muted);font-weight:600}
 .s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}.s6{grid-column:span 6}
-.tile .chart{height:200px}.tile .chart.tall{height:260px}.tile .chart.xtall{height:440px}
+.tile .chart{height:200px}.tile .chart.tall{height:260px}
 .tile .chart svg{width:100%;height:100%;display:block}
 .kv{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.kv td,.kv th{padding:4px 8px;text-align:right;border-bottom:1px solid var(--line)}.kv td:first-child,.kv th:first-child{text-align:left;color:var(--muted)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
@@ -122,6 +121,8 @@ main#weather:not([hidden]){display:flex;flex-direction:column;gap:6px;padding:6p
 #w-trends{grid-area:2/3/4/4}#w-wind-trend{grid-area:3/1/4/3}
 main#waves:not([hidden]){display:grid;grid-template-columns:1fr 1fr 1.1fr;grid-template-rows:41fr 32fr 27fr;gap:6px;padding:6px 12px}
 #v-trend-h{grid-column:1/3}
+main#current:not([hidden]){display:grid;grid-template-columns:1fr .9fr 1.3fr;gap:6px;padding:6px 12px}
+#current .wcol>.pn{flex:1 1 0}
 .hero2{flex:1;min-height:0;display:flex}
 .hero{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:0 20px;min-width:0}
 .hero+.hero{border-left:1px solid var(--line)}
@@ -181,9 +182,10 @@ main#waves:not([hidden]){display:grid;grid-template-columns:1fr 1fr 1.1fr;grid-t
 <section class="pn" id="v-trend-h"></section><section class="pn" id="v-tide"></section>
 <section class="pn tb" id="v-params"></section><section class="pn" id="v-wave-sub"></section><section class="pn" id="v-tide-sub"></section>
 </main>
-<main id="current" class="pg" hidden>
-<section id="c-roses"></section>
-<section id="c-levels"></section><section id="c-profile"></section><section id="c-arrows"></section><section id="c-trend"></section>
+<main id="current" hidden>
+<section class="pn" id="c-depth"></section>
+<div class="wcol"><section class="pn" id="c-surf"></section><section class="pn" id="c-mid"></section><section class="pn" id="c-deep"></section></div>
+<div class="wcol"><section class="pn" id="c-h-surf"></section><section class="pn" id="c-h-mid"></section><section class="pn" id="c-h-deep"></section></div>
 </main>
 <main id="motion" class="pg" hidden>
 <section id="m-now"></section><section id="m-dials"></section><section id="m-cap"></section>
@@ -214,8 +216,6 @@ const esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const fin=v=>typeof v==='number'&&isFinite(v);
 const fmt=(v,d)=>fin(v)?v.toFixed(d):'—';
 const val=(v,d,u)=>`<span>${fmt(v,d)}</span>${u&&fin(v)?`<span class="unit">${u}</span>`:''}`;
-// dir: degrees the arrow points to (0 = up/north); null -> no arrow
-const arrow=dir=>fin(dir)?`<svg class="arr" viewBox="-12 -12 24 24" style="transform:rotate(${dir}deg)"><path d="M0-10L6 8L0 4L-6 8Z" fill="currentColor"/></svg>`:'';
 const field=(rec,name)=>{const f=rec&&rec.fields.find(f=>f.name.toLowerCase()===name.toLowerCase());return f&&fin(f.value)?f.value:null;};
 function stat(s,key){const it=s.limits&&s.limits.items.find(i=>i.key===key);return it?it.status:'';}
 const fresh=(s,src)=>!(s.stale&&s.stale[src]);
@@ -369,25 +369,28 @@ function renderPanels(s){
 // rows [t,...]; series [{i,color,name,dash}]; o {w,h,min,max,win,dots,lims:[{v,color}],bands:[[lo,hi,color]]}
 function chart2(rows,series,o){
   o=o||{};
-  const W=o.w||900,H=o.h||200,L=50,R=10,T=(o.leg===false?8:26)+(o.unit&&o.leg===false?20:0),B=22,lims=o.lims||[],bands=o.bands||[];
+  const W=o.w||900,H=o.h||200,L=50,R=o.y2?46:10,T=(o.leg===false?8:26)+(o.unit&&o.leg===false?20:0),B=22,lims=o.lims||[],bands=o.bands||[];
   const pts=rows.filter(r=>fin(r[0])),vals=pts.flatMap(r=>series.map(x=>r[x.i]).filter(fin));
-  const ext=vals.concat(lims.map(l=>l.v),bands.flatMap(b=>[b[0],b[1]]).filter(fin));
+  const ext=pts.flatMap(r=>series.filter(x=>x.ax!==2).map(x=>r[x.i]).filter(fin)).concat(lims.map(l=>l.v),bands.flatMap(b=>[b[0],b[1]]).filter(fin));
   let lo=fin(o.min)?o.min:Math.min(...ext),hi=fin(o.max)?o.max:Math.max(...ext);
   if(!ext.length){lo=0;hi=1;}
   if(hi-lo<1e-6){lo-=0.5;hi+=0.5;}
   const pad=(hi-lo)*0.08;if(!fin(o.min))lo-=pad;if(!fin(o.max))hi+=pad;
   const t1=pts.length?pts[pts.length-1][0]:0,win=o.win||(pts.length?Math.max(t1-pts[0][0],60):60),t0=t1-win;
-  const X=t=>L+(t-t0)/win*(W-L-R),Y=v=>T+(1-(v-lo)/(hi-lo))*(H-T-B),dec=fin(o.dec)?o.dec:hi-lo<5?2:hi-lo<50?1:0;
+  const X=t=>L+(t-t0)/win*(W-L-R),Y=v=>T+(1-(v-lo)/(hi-lo))*(H-T-B),Y2=v=>T+(1-(v-o.y2.min)/(o.y2.max-o.y2.min))*(H-T-B),dec=fin(o.dec)?o.dec:hi-lo<5?2:hi-lo<50?1:0;
   let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
   bands.forEach(b=>{const a=Y(Math.min(b[1],hi)),c=Y(Math.max(b[0],lo));if(c>a)g+=`<rect x="${L}" y="${a.toFixed(1)}" width="${W-L-R}" height="${(c-a).toFixed(1)}" fill="${b[2]}" opacity=".15"/>`;});
   const nt=o.ticks||4;for(let k=0;k<=nt;k++){const v=lo+(hi-lo)*k/nt,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)"/><text x="${L-6}" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="12" fill="var(--muted)">${v.toFixed(dec)}</text>`;}
+  if(o.y2){for(let k=0;k<=nt;k++){const v=o.y2.min+(o.y2.max-o.y2.min)*k/nt;g+=`<text x="${W-R+6}" y="${(Y2(v)+4).toFixed(1)}" font-size="12" fill="var(--muted)">${Math.round(v)}</text>`;}
+    if(o.y2.unit)g+=`<text class="y2-unit" x="${W-R+6}" y="${T-12}" font-size="12" font-weight="600" fill="var(--muted)">${esc(o.y2.unit)}</text>`;}
   for(let k=0;k<=4;k++){const t=t0+win*k/4;g+=`<text x="${X(t).toFixed(1)}" y="${H-5}" text-anchor="${k?k<4?'middle':'end':'start'}" font-size="12" fill="var(--muted)">${vals.length?o.now&&k===4?'now':new Date(t*1000).toISOString().slice(11,win<900?19:16):''}</text>`;}
   lims.forEach(l=>{g+=`<line x1="${L}" x2="${W-R}" y1="${Y(l.v).toFixed(1)}" y2="${Y(l.v).toFixed(1)}" stroke="${l.color}" stroke-dasharray="6 4" stroke-width="1.5"/>`+
     (l.label?`<text class="lim-lbl" x="${W-R-4}" y="${(Y(l.v)-5).toFixed(1)}" text-anchor="end" font-size="12" font-weight="600" fill="${l.color}">${esc(l.label)}</text>`:'');});
   series.forEach(x=>{
-    const p=pts.filter(r=>fin(r[x.i])&&r[0]>=t0);
-    if(p.length>1&&!o.dots)g+=`<path d="${p.map((r,n)=>(n?'L':'M')+X(r[0]).toFixed(1)+' '+Y(r[x.i]).toFixed(1)).join('')}" fill="none" stroke="${x.color}" stroke-width="2"${x.dash?` stroke-dasharray="${x.dash}"`:''}/>`;
-    if(o.dots||o.pts||p.length===1)g+=p.map(r=>`<circle cx="${X(r[0]).toFixed(1)}" cy="${Y(r[x.i]).toFixed(1)}" r="${o.pts?2:2.5}" fill="${x.color}"/>`).join('');
+    const p=pts.filter(r=>fin(r[x.i])&&r[0]>=t0),dots=o.dots||x.dots,YY=x.ax===2?Y2:Y;
+    if(p.length>1&&!dots)g+=`<path d="${p.map((r,n)=>(n?'L':'M')+X(r[0]).toFixed(1)+' '+YY(r[x.i]).toFixed(1)).join('')}" fill="none" stroke="${x.color}" stroke-width="2"${x.dash?` stroke-dasharray="${x.dash}"`:''}/>`;
+    if(p.length>1&&dots&&x.dash)g+=`<path class="dot-link" d="${p.map((r,n)=>(n?'L':'M')+X(r[0]).toFixed(1)+' '+YY(r[x.i]).toFixed(1)).join('')}" fill="none" stroke="${x.color}" stroke-width="1.2" stroke-dasharray="${x.dash}"/>`;
+    if(dots||o.pts||p.length===1)g+=p.map(r=>`<circle cx="${X(r[0]).toFixed(1)}" cy="${YY(r[x.i]).toFixed(1)}" r="${o.pts?2:2.5}" fill="${x.color}"/>`).join('');
   });
   if(!vals.length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No History Yet</text>`;
   if(o.unit)g+=`<text class="y-unit" x="${L-6}" y="${T-12}" text-anchor="end" font-size="12" font-weight="600" fill="var(--muted)">${esc(o.unit)}</text>`;
@@ -512,39 +515,42 @@ function renderWaves(){
   else if(tideSub==='temp')trend('v-tide-sub',`Tide Temperature (°C) · 24 h${tp}`,tr,[{i:2,color:'var(--red)',name:'Temperature'}],{h:205,unit:'°C'});
   else trend('v-tide-sub',`Tide Level (m Above CD) · 24 h${tp}`,tr,[{i:1,color:'var(--accent)',name:'Water Level'}],{h:205,unit:'m'});
 }
-const LEVELS=[['surface','Surface','var(--accent)'],['middle','Mid','var(--s2)'],['deepest','Deep','#b38cff']];
+const LEVELS=[['surface','Surface','c-surf','c-h-surf',5],['middle','Mid','c-mid','c-h-mid',3],['deepest','Deep','c-deep','c-h-deep',1]];
+// one depth axis for both lanes: speed (polyline, dots, kts axis, limit line) left, direction arrow per bin (towards) right; Surface/Mid/Deep bins get a band
+function depthProfile(bins,rose,smax,lim){
+  const W=600,H=980,T=64,B=44,L=72,XR=380,AX=466,d0=bins.length?bins[0].depth:0,d1=bins.length?bins[bins.length-1].depth:1,mu='var(--muted)',
+    X=v=>L+clamp(v/smax,0,1)*(XR-L),Y=d=>T+(d1>d0?(d-d0)/(d1-d0):.5)*(H-T-B),lvOf=d=>LEVELS.find(l=>rose[l[0]]&&rose[l[0]].depth===d);
+  let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet"><text x="4" y="18" font-size="14" font-weight="600" fill="${mu}">m Below CD</text><text x="${AX}" y="${T-8}" text-anchor="middle" font-size="14" font-weight="600" fill="${mu}">° Towards</text>`;
+  if(!bins.length)return g+`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="${mu}">—</text></svg>`;
+  bins.forEach(b=>{const l=lvOf(b.depth);if(l)g+=`<rect x="0" y="${(Y(b.depth)-13).toFixed(1)}" width="${W}" height="26" fill="${CUR_COLORS[l[0]]}" opacity=".15"/>`;});
+  const nt=d1>d0?4:0;
+  for(let k=0;k<=nt;k++){const d=d0+(d1-d0)*k/(nt||1),y=Y(d);g+=`<line x1="${L}" x2="${W-10}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)"/><text x="${L-8}" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="13" fill="${mu}">${Math.round(d)} m</text>`;}
+  for(let k=0;k<=4;k++){const x=X(smax*k/4).toFixed(1);g+=`<line x1="${x}" x2="${x}" y1="${T}" y2="${H-B}" stroke="var(--line)"/><text x="${x}" y="${H-B+18}" text-anchor="middle" font-size="13" fill="${mu}">${+(smax*k/4).toFixed(2)}</text>`;}
+  g+=`<text x="${(L+XR)/2}" y="${H-6}" text-anchor="middle" font-size="13" font-weight="600" fill="${mu}">kts</text>`;
+  if(lim)g+=`<line x1="${X(lim.v).toFixed(1)}" x2="${X(lim.v).toFixed(1)}" y1="${T}" y2="${H-B}" stroke="var(--red)" stroke-dasharray="6 4" stroke-width="1.5"/><text x="${(X(lim.v)-4).toFixed(1)}" y="${T-8}" text-anchor="end" font-size="13" font-weight="600" fill="var(--red)">${esc(lim.label)}</text>`;
+  const sp=bins.filter(b=>fin(b.speed_kts));
+  if(sp.length>1)g+=`<polyline points="${sp.map(b=>X(b.speed_kts).toFixed(1)+','+Y(b.depth).toFixed(1)).join(' ')}" fill="none" stroke="${mu}" stroke-width="2"/>`;
+  sp.forEach(b=>{const l=lvOf(b.depth),c=l?CUR_COLORS[l[0]]:mu,x=X(b.speed_kts).toFixed(1),y=Y(b.depth).toFixed(1);
+    g+=`<circle cx="${x}" cy="${y}" r="${l?8:3.5}" fill="${c}"/>`+(l?`<text x="${(+x+13).toFixed(1)}" y="${(+y+4).toFixed(1)}" font-size="13" font-weight="600" fill="${c}">${l[1]}</text>`:'');});
+  bins.forEach(b=>{if(!fin(b.dir_deg))return;const l=lvOf(b.depth),c=l?CUR_COLORS[l[0]]:mu,y=Y(b.depth).toFixed(1);
+    g+=`<g transform="translate(${AX} ${y}) rotate(${b.dir_deg})"><path d="M0-11L7 9L0 5L-7 9Z" fill="${c}"/></g><text x="${AX+20}" y="${(+y+4).toFixed(1)}" font-size="13" font-weight="${l?700:400}" fill="${l?c:mu}">${Math.round(b.dir_deg)}°</text>`;});
+  return g+'</svg>';
+}
 function renderCurrent(){
-  const s=state||{},cur=s.current,lat=cur&&cur.latest,rose=(lat&&lat.rose)||{},ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`;
+  const s=state||{},cur=s.current,lat=cur&&cur.latest,rose=(lat&&lat.rose)||{},hr=(cur&&cur.history)||[];  // no current limit on this tab (owner, T39 round 2)
   const bins=((lat&&lat.bins)||[]).filter(b=>fin(b.depth)).sort((a,b)=>a.depth-b.depth);
-  const lvOf=d=>LEVELS.find(l=>rose[l[0]]&&rose[l[0]].depth===d);
-  tile('c-levels',2,'Surface / Mid / Deep',s,'current',LEVELS.map(([k,n,c])=>{const r=rose[k];
-    return `<div class="row"><span class="lbl" style="color:${c}">${n}</span>${arrow(r&&fin(r.direction)?r.direction:null)}<span class="big ${k==='surface'?'s-'+stat(s,'CurrentSpeedLimit'):''}">${val(r&&r.speed,2,'kts')}</span><span class="sub">To ${fmt(r&&r.direction,0)}° · ${fin(r&&r.depth)?Math.round(r.depth)+' m':'—'}</span></div>`;}).join('')+
-    `<div class="chips">${limChip(s,'CurrentSpeedLimit','Surface')}</div>`);
-  const sm=smaxOf(s);
-  tile('c-roses',6,'Current (Towards) · Surface / Mid / Deep',s,'current',`<div class="inst">${LEVELS.map(([k])=>iv(curRose(k,rose[k],sm),200)).join('')}</div>`);
-  const W=400,H=440,T=14,B=26,pd=bins.length?Math.max(...bins.map(b=>b.depth)):1,d0=bins.length?bins[0].depth:0,Y=d=>T+(pd>d0?(d-d0)/(pd-d0):0)*(H-T-B);
-  const sp=bins.filter(b=>fin(b.speed_kts)),lim=limLines(s,['CurrentSpeedLimit'])[0];
-  const sx=Math.max(0.5,Math.ceil(2*Math.max(0,...sp.map(b=>b.speed_kts),lim?lim.v*1.05:0))/2),X=v=>50+v/sx*(W-60);
-  let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
-  if(!sp.length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No Data</text>`;
-  else{
-    for(let k=0;k<=4;k++){const v=sx*k/4;g+=`<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H-B}" stroke="var(--line)"/><text x="${X(v)}" y="${H-8}" text-anchor="middle" font-size="12" fill="var(--muted)">${v.toFixed(2)}${k===4?' kts':''}</text>`;
-      const d=d0+(pd-d0)*k/4;g+=`<text x="44" y="${Y(d)+4}" text-anchor="end" font-size="12" fill="var(--muted)">${Math.round(d)} m</text>`;}
-    if(lim)g+=`<line x1="${X(lim.v)}" x2="${X(lim.v)}" y1="${T}" y2="${H-B}" stroke="var(--red)" stroke-dasharray="6 4" stroke-width="1.5"/>`;
-    g+=`<path d="${sp.map((b,n)=>(n?'L':'M')+X(b.speed_kts).toFixed(1)+' '+Y(b.depth).toFixed(1)).join('')}" fill="none" stroke="var(--muted)" stroke-width="2"/>`;
-    sp.forEach(b=>{const l=lvOf(b.depth);g+=`<circle cx="${X(b.speed_kts).toFixed(1)}" cy="${Y(b.depth).toFixed(1)}" r="${l?7:3}" fill="${l?l[2]:'var(--muted)'}"/>`;
-      if(l)g+=`<text x="${(X(b.speed_kts)+11).toFixed(1)}" y="${(Y(b.depth)+4).toFixed(1)}" font-size="12" fill="${l[2]}">${l[1]}</text>`;});
-  }
-  tile('c-profile',2,'Speed Profile (kts) By Depth',s,'current',ch(g+'</svg>','xtall'));
-  let a=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
-  if(!bins.length)a+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="16" fill="var(--muted)">No Data</text>`;
-  bins.forEach(b=>{const l=lvOf(b.depth),y=Y(b.depth),c=l?l[2]:'var(--accent)';
-    a+=`<text x="44" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="11" fill="${l?c:'var(--muted)'}">${Math.round(b.depth)} m</text>`;
-    if(fin(b.dir_deg))a+=`<g transform="translate(${W/2} ${y.toFixed(1)}) rotate(${b.dir_deg})" opacity="${l?1:.6}"><path d="M0-10L6 8L0 4L-6 8Z" fill="${c}"/></g><text x="${W/2+20}" y="${(y+4).toFixed(1)}" font-size="11" fill="${c}">${Math.round(b.dir_deg)}°</text>`;});
-  tile('c-arrows',2,'Direction By Depth (° Towards)',s,'current',ch(a+'</svg>','xtall'));
-  const hr=(cur&&cur.history)||[];
-  tile('c-trend',6,'Current Speed (kts) · Surface / Mid / Deep',s,'current',ch(chart2(hr,LEVELS.map(([k,n,c],i)=>({i:[5,3,1][i],color:c,name:n})),
-    {w:1800,min:0,unit:'kts',lims:limLines(s,['CurrentSpeedLimit'])}),'tall'));
+  // one ring / axis scale for all 3 levels
+  const mx=niceMax(Math.max(0,...bins.map(b=>b.speed_kts).filter(fin),...hr.flatMap(r=>[r[1],r[3],r[5]]).filter(fin)));
+  card('c-depth','Speed & Direction By Depth',s,'current',fig(depthProfile(bins,rose,mx,null)),'pn');
+  LEVELS.forEach(([k,n,id,hid,hi])=>{
+    const r=rose[k],col=CUR_COLORS[k],sp=r&&fin(r.speed)?r.speed:null,c=col,
+      dm=r&&fin(r.depth)?Math.round(r.depth)+' m':'—';
+    card(id,`${n} · ${dm}`,s,'current',`<div class="row2">${fig(currentPetal(r,mx,col),1.2)}<div class="hero" style="gap:10px;padding:0 8px">`+
+      `<div class="hv2" style="color:${c};font-size:clamp(40px,3.4vw,64px)">${fmt(sp,2)}<small>kts</small></div>`+
+      `<div class="hl">→ ${r&&fin(r.direction)?fmt(r.direction,0)+'°':'—'} Towards</div><div class="hs">${dm} Below CD</div></div></div>`,'pn');
+    card(hid,`${n} · Speed & Direction · Last 30 Records`,s,'current',fig(chart2(hr,[{i:hi,color:col,name:'Speed'},{i:hi+1,color:'var(--muted)',name:'Direction',ax:2,dots:true,dash:'4 4'}],
+      {w:740,h:250,unit:'kts',y2:{min:0,max:360,unit:'°'}})),'pn');
+  });
 }
 function renderMotion(){
   const s=state||{},m=s.motion||{},lat=m.latest,cap=m.cap437,ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`;

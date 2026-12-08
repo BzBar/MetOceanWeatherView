@@ -167,7 +167,7 @@ class ModernPage(unittest.TestCase):
         self.assertIn("body.embed header,body.embed nav{display:none}", MODERN_HTML)
         script = re.findall(r"<script>(.*?)</script>", MODERN_HTML, re.S)[0]
         for hash_, embedded, shown in (("#embed", True, "overview"), ("#embed-weather", True, "weather"),
-                                       ("#embed-waves", True, "waves"), ("#embed-bogus", True, "overview"),
+                                       ("#embed-waves", True, "waves"), ("#embed-current", True, "current"), ("#embed-bogus", True, "overview"),
                                        ("#weather", False, "weather")):
             with self.subTest(hash=hash_):
                 stub = _OVERVIEW_STUB.replace("const location={hash:''};", f"const location={{hash:'{hash_}'}};")
@@ -602,7 +602,10 @@ class WavesRender(unittest.TestCase):
         self.assertIn("<path", self.run_waves({"tide_sensor_depth": None}, tideSub="temp")["v-tide-sub"]["innerHTML"])
 
 
-CURRENT_IDS = ("c-roses", "c-levels", "c-profile", "c-arrows", "c-trend")
+OLD_CURRENT_IDS = ("c-roses", "c-levels", "c-profile", "c-arrows", "c-trend")
+LEVEL_IDS = ("c-surf", "c-mid", "c-deep")
+HIST_IDS = ("c-h-surf", "c-h-mid", "c-h-deep")
+CURRENT_IDS = ("c-depth",) + LEVEL_IDS + HIST_IDS
 _CURLIM = {"overall": "amber", "items": [{"key": "CurrentSpeedLimit", "label": "Current", "unit": "kts", "value": 1.3,
                                            "limit": 1.5, "status": "amber"}]}
 
@@ -615,46 +618,72 @@ class CurrentRender(unittest.TestCase):
     def test_dom_ids(self):
         for i in CURRENT_IDS:
             self.assertIn(f'id="{i}"', MODERN_HTML)
+        for i in OLD_CURRENT_IDS:
+            self.assertNotIn(f'id="{i}"', MODERN_HTML)
 
     def test_full_render(self):
         e = self.run_current()
         for i in CURRENT_IDS:
-            self.assertEqual(e[i]["className"], "tile s" + ("6" if i in ("c-trend", "c-roses") else "2"), i)
-        self.assertEqual(e["c-levels"]["innerHTML"].count("<svg"), 3)
-        self.assertEqual(e["c-roses"]["innerHTML"].count("<svg"), 3)  # desktop current roses
-        self.assertIn("below CD", e["c-roses"]["innerHTML"])
-        self.assertIn("s-amber", e["c-levels"]["innerHTML"])
-        self.assertIn("Surface 1.3/1.5 kts", e["c-levels"]["innerHTML"])
-        # 30 bins: one arrow per bin; surface, mid, deep highlighted in the profile
-        self.assertEqual(e["c-arrows"]["innerHTML"].count("rotate("), 30)
+            self.assertEqual(e[i]["className"], "pn", i)
+        d = e["c-depth"]["innerHTML"]
+        self.assertIn("<polyline", d)
+        self.assertEqual(d.count("rotate("), 30)  # one arrow per bin
+        self.assertIn("\u00b0 Towards", d)
+        self.assertIn(">kts<", d)
+        self.assertNotIn("Limit", d)  # no current limit on this tab
+        self.assertEqual(d.count('r="8"'), 3)  # surface, mid, deep dots
         for name in ("Surface", "Mid", "Deep"):
-            self.assertIn(f">{name}</text>", e["c-profile"]["innerHTML"])
-        self.assertEqual(e["c-profile"]["innerHTML"].count('r="7"'), 3)
-        self.assertIn("stroke-dasharray", e["c-profile"]["innerHTML"])
-        self.assertIn("<path", e["c-trend"]["innerHTML"])
-        self.assertIn("stroke-dasharray", e["c-trend"]["innerHTML"])
-        self.assertRegex(e["c-trend"]["innerHTML"], r'class="y-unit"[^>]*>kts<')
+            self.assertIn(f">{name}</text>", d)
+        for i, name in zip(LEVEL_IDS, ("Surface", "Mid", "Deep")):
+            h = e[i]["innerHTML"]
+            self.assertIn(f"{name} \u00b7 ", h)
+            self.assertIn("cur-arrow", h)
+            self.assertRegex(h, r"hv2[^>]*>\d\.\d\d<small>kts")
+            self.assertRegex(h, r"\u2192 \d+\u00b0 Towards")
+            self.assertRegex(h, r"\d+ m Below CD")
+            self.assertNotIn('class="wl"', h, i)  # no limit tube
+        self.assertIn('class="hv2" style="color:#E020E0', e["c-surf"]["innerHTML"])  # surface magenta, as the reference
+        for i, name in zip(HIST_IDS, ("Surface", "Mid", "Deep")):
+            h = e[i]["innerHTML"]
+            self.assertIn(f"{name} \u00b7 Speed & Direction \u00b7 Last 30 Records", h)
+            self.assertIn("<path", h)
+            self.assertIn("<circle", h)
+            self.assertRegex(h, r'class="y-unit"[^>]*>kts<')
+            self.assertRegex(h, r'class="y2-unit"[^>]*>\u00b0<')
+            self.assertIn(">360<", h)
+            self.assertIn('class="dot-link"', h)  # direction dots joined by a dashed line
+            self.assertIn('stroke-dasharray="4 4"', h)
+            self.assertNotIn("Limit", h)
+            self.assertNotIn(">0.00<", h)  # speed axis autoscaled to the data, not pinned to 0
         self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+
+    def test_chart2_right_axis_only_with_y2(self):
+        e = self.run_current()
+        self.assertNotIn("y2-unit", e["c-depth"]["innerHTML"])
+        self.assertEqual(MODERN_HTML.count("o.y2?46:10"), 1)
 
     def test_stale_greyed(self):
         e = self.run_current({"stale": {**{k: False for k in FRESHNESS}, "current": True}})
         for i in CURRENT_IDS:
             self.assertTrue(e[i]["className"].endswith(" stale"), i)
-        self.assertIn("Stale", e["c-levels"]["innerHTML"])
+        self.assertIn("Stale", e["c-surf"]["innerHTML"])
 
     def test_missing_shows_dash(self):
         e = self.run_current({"limits": None}, drop=("current",))
-        self.assertIn("\u2014", e["c-levels"]["innerHTML"])
-        for i in ("c-profile", "c-arrows"):
-            self.assertIn("No Data", e[i]["innerHTML"], i)
-        self.assertIn("No History Yet", e["c-trend"]["innerHTML"])
+        for i in LEVEL_IDS:
+            self.assertIn("\u2014", e[i]["innerHTML"], i)
+            self.assertNotIn("cur-arrow", e[i]["innerHTML"], i)
+        self.assertIn("\u2014", e["c-depth"]["innerHTML"])
+        for i in HIST_IDS:
+            self.assertIn("No History Yet", e[i]["innerHTML"], i)
         self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
 
     def test_empty_history(self):
         cur = modern_payload(_current_motion_model(), None, "", FRESHNESS)["current"]
         e = self.run_current({"current": {**cur, "history": []}})
-        self.assertIn("No History Yet", e["c-trend"]["innerHTML"])
-        self.assertIn("<circle", e["c-profile"]["innerHTML"])
+        for i in HIST_IDS:
+            self.assertIn("No History Yet", e[i]["innerHTML"], i)
+        self.assertIn("<circle", e["c-depth"]["innerHTML"])
 
 
 MOTION_IDS = ("m-now", "m-dials", "m-cap", "m-trend-incl", "m-trend-heave", "m-stats")
