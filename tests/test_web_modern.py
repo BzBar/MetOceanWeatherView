@@ -164,9 +164,10 @@ class ModernPage(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_embed_mode_forces_overview_and_hides_nav(self):
-        self.assertIn("body.embed nav,body.embed header a.link{display:none}", MODERN_HTML)
+        self.assertIn("body.embed header,body.embed nav{display:none}", MODERN_HTML)
         script = re.findall(r"<script>(.*?)</script>", MODERN_HTML, re.S)[0]
-        for hash_, embedded, shown in (("#embed", True, "overview"), ("#weather", False, "weather")):
+        for hash_, embedded, shown in (("#embed", True, "overview"), ("#embed-weather", True, "weather"),
+                                       ("#weather", False, "weather")):
             with self.subTest(hash=hash_):
                 stub = _OVERVIEW_STUB.replace("const location={hash:''};", f"const location={{hash:'{hash_}'}};")
                 out = json.loads(_node_run(stub + script + """
@@ -367,9 +368,9 @@ class OverviewRender(unittest.TestCase):
         self.assertIn("setTheme(saved==='dark'?'dark':'light')", MODERN_HTML)
 
 
-_HIST24 = {"window_s": 86400, "weather": [[1000.0 + 600 * i, 8.0 + i % 5, 6.0, 9.0, 7.0, (i * 25) % 360, 200.0, 1008 + i % 3, 29 + i % 2, 60 + i % 4]
-                                          for i in range(144)]}
-WEATHER_IDS = ("w-i1", "w-i2", "w-i3", "w-wind", "w-rose1", "w-rose2", "w-trend-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum", "w-rain")
+_HIST24 = {"window_s": 86400, "weather": [[1000.0 + 600 * i, 8.0 + i % 5, 6.0, 9.0, 7.0, (i * 25) % 360, 200.0, 1008 + i % 3,
+                                          29 + i % 2, 60 + i % 4, 0.5 * (i // 10)] for i in range(144)]}
+WEATHER_IDS = ("w-a1", "w-a2", "w-r1", "w-r2", "w-ws", "w-tp", "w-tt", "w-th", "w-wind-trend")
 
 
 class WeatherRender(unittest.TestCase):
@@ -379,43 +380,97 @@ class WeatherRender(unittest.TestCase):
     def test_dom_ids(self):
         for i in WEATHER_IDS:
             self.assertIn(f'id="{i}"', MODERN_HTML)
+        self.assertNotIn('id="w-sum"', MODERN_HTML)
 
     def test_full_render(self):
         e = self.run_weather()
         for i in WEATHER_IDS:
-            self.assertTrue(e[i]["className"].startswith("tile"), i)
-        self.assertEqual(e["w-wind"]["innerHTML"].count('class="tag">REL'), 2)
-        self.assertIn("A1 \u2212 A2", e["w-wind"]["innerHTML"])
-        self.assertIn("Wind max 28.0/35 kts", e["w-wind"]["innerHTML"])
-        self.assertIn("s-amber", e["w-wind"]["innerHTML"])
-        for i in ("w-rose1", "w-rose2"):
-            self.assertIn("REL", e[i]["innerHTML"]); self.assertIn("n=144", e[i]["innerHTML"])
-        self.assertIn("stroke-dasharray", e["w-trend-wind"]["innerHTML"])
-        for i in ("w-trend-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum"):
+            self.assertTrue(e[i]["className"].startswith("pn"), i)
+        for i in (1, 2):
+            h = e[f"w-a{i}"]["innerHTML"]
+            self.assertEqual(h.count("<svg"), 2, i)  # compass + 0-60 dial, side by side
+            self.assertIn("Wind Direction", h)
+            self.assertIn('class="from-mark"', h)  # clear FROM pointer
+            r = e[f"w-r{i}"]["innerHTML"]  # wind rose: own card, with its description
+            self.assertEqual(r.count("<svg"), 1)
+            self.assertIn("FROM</b> that direction", r)
+            self.assertLess(r.index("</svg>"), r.index('class="rdesc"'))  # description under the rose
+            self.assertIn("144 samples", r)
+        self.assertIn("vbx s-amber", e["w-a1"]["innerHTML"])  # WindSpeedLimit amber in _LIMITS
+        ws = e["w-ws"]["innerHTML"]
+        self.assertEqual(ws.count("<svg"), 3)  # baro, thermometer, humidity tube
+        self.assertIn("rapid fall", e["w-tp"]["innerHTML"])  # tendency in the pressure trend title
+        for i in ("w-tp", "w-tt", "w-th"):
             self.assertIn("<path", e[i]["innerHTML"], i)
-        self.assertIn("rapid fall", e["w-trend-pressure"]["innerHTML"])
-        self.assertEqual(e["w-i1"]["innerHTML"].count("<svg"), 2)  # compass + speed dial
-        self.assertEqual(e["w-i3"]["innerHTML"].count("<svg"), 3)  # baro, thermometer, humidity
+        self.assertIn("url(#gE5601FE21836-w)", ws)  # gradient ids unique to this tab
+        self.assertNotIn("url(#gE5601FE21836)", ws)
+        wt = e["w-wind-trend"]["innerHTML"]
+        self.assertEqual(wt.count("<path"), 4)  # speed + gust for both anemometers
+        self.assertIn('stroke-dasharray="6 3"', wt)  # anemometer 2 dashed
+        self.assertIn('stroke-dasharray="6 4"', wt)  # wind limit lines
+        th = e["w-th"]["innerHTML"]  # Humidity / Rainfall share one card, Humidity by default
+        self.assertIn("HUMIDITY", th)
+        self.assertIn('class="pill on" onclick="setWxSub(\'hum\')"', th)
+        self.assertIn('class="pill" onclick="setWxSub(\'rain\')"', th)
+        self.assertNotIn('id="w-rain"', MODERN_HTML)
+        r1 = e["w-r1"]["innerHTML"]  # N-S / W-E cross in the ring; short text (no "24 h", the title has it)
+        self.assertIn('class="rose-cross" d="M0 -80V80M-80 0H80"', r1)
+        self.assertNotIn("more often · 24 h", r1)
+
         self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
+
+    def test_rainfall_view(self):
+        th = _tab("renderWeather()", hist24=_HIST24, wxSub="rain")["w-th"]["innerHTML"]
+        self.assertIn("RAINFALL", th)
+        self.assertIn("cumulative", th)
+        self.assertIn("<path", th)
+        self.assertIn('class="pill on" onclick="setWxSub(\'rain\')"', th)
 
     def test_stale_greyed(self):
         e = self.run_weather({"stale": {**{k: False for k in FRESHNESS}, "met": True}, "data_age_seconds": 30.0})
         for i in WEATHER_IDS:
-            self.assertEqual(e[i]["className"], e[i]["className"].split(" stale")[0] + " stale", i)
-        self.assertIn("STALE \u00b7 30 s", e["w-wind"]["innerHTML"])
+            self.assertTrue(e[i]["className"].endswith(" stale"), i)
+        self.assertIn("STALE \u00b7 30 s", e["w-a1"]["innerHTML"])
 
     def test_missing_shows_dash(self):
         e = self.run_weather({"limits": None}, drop=("weather",))
-        for i in ("w-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum", "w-rain"):
+        for i in ("w-a1", "w-a2", "w-ws"):
             self.assertIn("\u2014", e[i]["innerHTML"], i)
         self.assertNotRegex(json.dumps(e), r"NaN|undefined|null")
 
     def test_empty_or_missing_history(self):
         for hist in ({"window_s": 86400, "weather": []}, None):
             e = self.run_weather(hist24=hist)
-            for i in ("w-rose1", "w-rose2", "w-trend-wind", "w-trend-pressure", "w-trend-temp", "w-trend-hum"):
+            for i in ("w-r1", "w-r2", "w-tp", "w-tt", "w-th", "w-wind-trend"):
                 self.assertIn("No history yet", e[i]["innerHTML"], i)
+            self.assertIn("0 samples", e["w-r1"]["innerHTML"])
             self.assertNotRegex(json.dumps(e), r"NaN|undefined")
+
+
+
+class WindCompass(unittest.TestCase):
+    def run_js(self, call):
+        script = re.findall(r"<script>(.*?)</script>", MODERN_HTML, re.S)[0]
+        return json.loads(_node_run(_OVERVIEW_STUB + script + f"console.log(JSON.stringify({call}));"))
+
+    def test_pointer_marks_from_bearing(self):
+        svg = self.run_js("windCompass(90,true)")
+        pts = lambda cls: [tuple(map(float, p.split(","))) for p in
+                           re.search(rf'class="{cls}" points="([^"]+)"', svg).group(1).split()]
+        self.assertTrue(all(x > 280 for x, _ in pts("from-mark")))  # ring marker on the east (FROM 90) side
+        self.assertTrue(all(x > 220 for x, _ in pts("from-head")))  # arrowhead points to FROM
+        self.assertIn('fill="#769231"', svg)
+        tail = re.search(r'<line x1="([\d.]+)" y1="[\d.]+" x2="150.0" y2="150.0" stroke="#8C8F93"', svg)
+        self.assertAlmostEqual(150 - float(tail.group(1)), 22, places=0)  # short tail opposite FROM
+        self.assertTrue(svg.endswith('<circle cx="150" cy="150" r="7" fill="#6B6D6F"/></svg>'))
+        self.assertIn('fill="#FAAB18"', self.run_js("windCompass(90,false)"))  # stale colour
+
+    def test_no_value_no_pointer(self):
+        self.assertNotIn("from-mark", self.run_js("windCompass(null,true)"))
+
+    def test_overview_uses_pointer(self):
+        e = _overview()
+        self.assertIn('class="from-mark"', e["ov-a1"]["innerHTML"])
 
 
 WAVES_IDS = ("v-i-level", "v-i-temp", "v-i-cond", "v-now", "v-trend-h", "v-trend-period", "v-trend-dir", "v-tide-level", "v-tide-temp", "v-tide-cond")

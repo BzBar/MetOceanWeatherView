@@ -149,7 +149,7 @@ class WindowTest(unittest.TestCase):
         self.assertEqual((w.width(), w.height()), (1500, 950))
         self.assertEqual(w._timer.interval(), 1000)
         self.assertTrue(w._timer.isActive())
-        self.assertEqual(w.title.text(), "METEOROLOGICAL DATA  |  Marine Operations Weather Monitoring")
+        self.assertEqual(w.title.text(), "MetOcean Live Data")
         self.assertEqual(w.title.objectName(), "operatorTitle")
         self.assertIn("QLabel#operatorTitle { color: #FFFFFF; background: #0B2D71;", w.styleSheet())
         dock = w.findChild(QDockWidget)
@@ -161,9 +161,11 @@ class WindowTest(unittest.TestCase):
 
     def test_overview_is_first_and_default_tab(self):
         tabs = self.window.sensor_tabs.tabs
-        self.assertEqual([tabs.tabText(i) for i in range(tabs.count())], ["Overview", "Meteorology"])
+        self.assertEqual([tabs.tabText(i) for i in range(tabs.count())], ["Overview", "Weather"])
         self.assertIs(tabs.currentWidget(), self.window.overview)
-        self.assertEqual(self.urls, ["http://localhost:8501/#embed"])
+        self.assertEqual(self.urls, ["http://localhost:8501/#embed", "http://localhost:8501/#embed-weather"])
+        self.assertIs(tabs.widget(1), self.window.weather)
+        self.assertFalse(any(isinstance(p, pyside_dashboard.MeteorologyPage) for p in self.window.sensor_tabs.pages))
         self.window.overview.update_snapshot(None)
         self.window._timer.stop()
 

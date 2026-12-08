@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from PySide6.QtWidgets import QApplication, QLabel
 
 from config import WindSensorConfig, WindSensorNames
-from met_widgets import (IndicatorLight, PressureDialWidget, VerticalScaleWidget, WindCompassWidget,
+from met_widgets import (IndicatorLight, PressureDialWidget, VerticalScaleWidget, WindCompassWidget, wind_pointer,
                          WindSpeedDialWidget, _value_color)
 from pyside_dashboard import HISTORY_LIMIT, MeteorologyPage
 from weather_snapshot import WeatherSnapshot
@@ -147,6 +147,29 @@ class PaintTest(unittest.TestCase):
         self.assertEqual(WindSpeedDialWidget().minimumSize().toTuple(), (220, 190))
         self.assertEqual(PressureDialWidget().minimumSize().toTuple(), (230, 230))
 
+
+
+class WindPointerTest(unittest.TestCase):
+    def test_from_bearing_east(self):
+        from PySide6.QtCore import QPointF
+        c = QPointF(100, 100)
+        shape = wind_pointer(c, 90, 90.0)
+        self.assertTrue(all(p.x() > 130 for p in shape["head"]))  # arrowhead east of the centre
+        self.assertTrue(all(p.x() > 180 for p in shape["marker"]))
+        self.assertLess(shape["tail"].x(), 100)
+        tip = shape["head"][0].x() - 100
+        tail = 100 - shape["tail"].x()
+        self.assertLess(tail, tip / 4)
+
+    def test_paint_smoke(self):
+        from PySide6.QtGui import QImage
+        w = WindCompassWidget("Relative")
+        w.resize(260, 300)
+        w.set_value(45.0, True)
+        img = QImage(w.size(), QImage.Format_ARGB32)
+        w.render(img)
+        w.set_value(None, False)
+        w.render(img)
 
 if __name__ == "__main__":
     unittest.main()

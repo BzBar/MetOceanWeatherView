@@ -1130,8 +1130,8 @@ class PlaceholderSensorPage(QWidget):
         pass
 
 
-def overview_url(address: str) -> str:
-    return f"{address}/#embed"
+def overview_url(address: str, tab: str = "overview") -> str:
+    return f"{address}/#embed" if tab == "overview" else f"{address}/#embed-{tab}"
 
 
 def _web_view(url: str) -> QWidget:
@@ -1142,8 +1142,8 @@ def _web_view(url: str) -> QWidget:
     return view
 
 
-class OverviewPage(QWidget):
-    """Modern web Overview (web_modern, embed mode) shown inside the desktop window; zoomed to fit 1080p."""
+class WebTabPage(QWidget):
+    """A Modern web tab (web_modern embed mode: Overview or Weather) inside the desktop window; zoomed to fit 1080p."""
     DESIGN_SIZE = (1920, 1080)
 
     def __init__(self, url: str, view_factory=_web_view):
@@ -1166,6 +1166,8 @@ class OverviewPage(QWidget):
     def update_snapshot(self, snapshot) -> None:
         pass  # the page polls /api/modern itself
 
+
+OverviewPage = WebTabPage  # T34 name
 
 class SensorTabs(QWidget):
     def __init__(self, settings, parent: Optional[QWidget] = None):
@@ -1211,13 +1213,21 @@ class OperatorMainWindow(QMainWindow):
 
         central = QWidget()
         layout = QVBoxLayout(central)
-        self.title = QLabel("METEOROLOGICAL DATA  |  Marine Operations Weather Monitoring")
+        self.title = QLabel("MetOcean Live Data")
         self.title.setObjectName("operatorTitle")
         self.title.setAlignment(Qt.AlignCenter)
         self.status_bar = StatusBar(settings.sensor.freshness_threshold_seconds)
         self.sensor_tabs = SensorTabs(settings)
-        self.overview = OverviewPage(overview_url(web_dashboard.address), overview_view_factory)
+        self.overview = WebTabPage(overview_url(web_dashboard.address), overview_view_factory)
         self.sensor_tabs.tabs.insertTab(0, self.overview, "Overview")
+        meteorology = next((p for p in self.sensor_tabs.pages if isinstance(p, MeteorologyPage)), None)
+        if meteorology is not None:  # the web Weather page replaces the Qt Meteorology page (owner, 2026-12-09)
+            index = self.sensor_tabs.tabs.indexOf(meteorology)
+            self.sensor_tabs.tabs.removeTab(index)
+            self.sensor_tabs.pages.remove(meteorology)
+            meteorology.deleteLater()
+            self.weather = WebTabPage(overview_url(web_dashboard.address, "weather"), overview_view_factory)
+            self.sensor_tabs.tabs.insertTab(index, self.weather, "Weather")
         self.sensor_tabs.tabs.setCurrentIndex(0)
         layout.addWidget(self.title)
         layout.addWidget(self.status_bar)

@@ -61,6 +61,20 @@ def _begin(widget: QWidget) -> QPainter:
     return painter
 
 
+def wind_pointer(center: QPointF, radius: float, degrees: float) -> dict:
+    """FROM pointer geometry: arrowhead and ring marker at the FROM bearing, short tail opposite (Modern design)."""
+    angle = math.radians(degrees - 90)
+    normal = angle + math.pi / 2
+    tip, neck = _point(center, angle, radius - 32), _point(center, angle, radius - 32 - 0.19 * radius)
+    half, base = 0.08 * radius, _point(center, angle, radius + 9)
+    return {
+        "tail": _point(center, angle + math.pi, 0.16 * radius),
+        "neck": neck,
+        "head": [tip, _point(neck, normal, half), _point(neck, normal, -half)],
+        "marker": [_point(center, angle, radius - 2), _point(base, normal, 7), _point(base, normal, -7)],
+    }
+
+
 class WindCompassWidget(QWidget):
     def __init__(self, reference: str = "", parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -115,7 +129,15 @@ class WindCompassWidget(QWidget):
         painter.setBrush(QColor(0, 102, 178, 26))
         painter.drawPath(hull)
         if self.value is not None:
-            _needle(painter, center, math.radians(self.value - 90), radius - 30, 5, self.color, 0.55 * radius)
+            shape = wind_pointer(center, radius, self.value)
+            painter.setPen(QPen(QColor(BORDER), 4))
+            painter.drawLine(shape["tail"], center)
+            painter.setPen(QPen(QColor(self.color), 4))
+            painter.drawLine(center, shape["neck"])
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(self.color))
+            painter.drawPolygon(QPolygonF(shape["head"]))
+            painter.drawPolygon(QPolygonF(shape["marker"]))
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(MUTED))
         painter.drawEllipse(center, 7, 7)

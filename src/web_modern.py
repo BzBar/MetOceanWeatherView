@@ -38,7 +38,8 @@ button,a.link{background:none;border:1px solid var(--line);color:var(--text);bor
 nav{display:flex;gap:4px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--panel)}
 nav button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:5px 18px;color:var(--muted)}
 nav button.active{color:var(--text);font-weight:700;border-bottom-color:var(--red)}
-body.embed nav,body.embed header a.link{display:none}
+body.embed header,body.embed nav{display:none}
+body.embed{user-select:none;-webkit-user-select:none}
 html,body{height:100%}
 body{display:flex;flex-direction:column;overflow:hidden}
 main{padding:20px;flex:1;min-height:0}
@@ -115,6 +116,17 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 .ot td{border:1px solid var(--line);padding:2px 6px;white-space:nowrap}
 @media(max-width:1600px){.vl small{display:none}}
 .ot td.v{text-align:right;font-weight:600}
+main#weather:not([hidden]){display:flex;flex-direction:column;gap:6px;padding:6px 12px}
+#wx-grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr 1.1fr;grid-template-rows:41fr 36fr 23fr;gap:6px}
+#w-a1{grid-area:1/1}#w-a2{grid-area:1/2}#w-ws{grid-area:1/3}#w-r1{grid-area:2/1}#w-r2{grid-area:2/2}
+#w-trends{grid-area:2/3/4/4}#w-wind-trend{grid-area:3/1/4/3}
+.pill{font:inherit;font-size:12px;font-weight:600;letter-spacing:0;padding:0 10px;margin-left:8px;border:1px solid var(--navy);border-radius:10px;color:var(--navy);background:none;cursor:pointer;vertical-align:middle}
+.pill.on{background:var(--navy);color:#fff}
+.wcol{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0}
+#w-tp,#w-tt,#w-th{flex:1 1 0}
+.rdesc{flex:none;text-align:center;font-size:13px;color:var(--muted);line-height:1.35;padding:0 6px}.rdesc b{color:var(--text)}
+.sh{text-align:center;font-size:13px;font-weight:600;color:var(--muted);white-space:nowrap}
+.ft{text-align:center;font-size:13px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -143,11 +155,13 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 </div>
 <div id="ov-tables"><section class="pn tb" id="t-met"></section><section class="pn tb" id="t-wave"></section><section class="pn tb" id="t-tide"></section><section class="pn tb" id="t-cur"></section></div>
 </main>
-<main id="weather" class="pg" hidden>
-<section id="w-i1"></section><section id="w-i2"></section><section id="w-i3"></section>
-<section id="w-wind"></section><section id="w-rose1"></section><section id="w-rose2"></section>
-<section id="w-trend-wind"></section><section id="w-trend-pressure"></section>
-<section id="w-trend-temp"></section><section id="w-trend-hum"></section><section id="w-rain"></section>
+<main id="weather" hidden>
+<div id="wx-grid">
+<section class="pn" id="w-a1"></section><section class="pn" id="w-a2"></section><section class="pn" id="w-ws"></section>
+<section class="pn" id="w-r1"></section><section class="pn" id="w-r2"></section>
+<div class="wcol" id="w-trends"><section class="pn" id="w-tp"></section><section class="pn" id="w-tt"></section><section class="pn" id="w-th"></section></div>
+<section class="pn" id="w-wind-trend"></section>
+</div>
 </main>
 <main id="waves" class="pg" hidden>
 <section id="v-i-level"></section><section id="v-i-temp"></section><section id="v-i-cond"></section>
@@ -166,11 +180,12 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 <script>
 /*WIDGETS*/
 const TABS=['overview','weather','waves','current','motion'];
-const EMBED=location.hash==='#embed';  // desktop app Overview tab (no query string: server routes exact paths)
+// desktop app tabs: #embed = Overview, #embed-weather = Weather (hash, not a query string: the server routes exact paths)
+const EMBED=location.hash.startsWith('#embed'),EMBED_TAB=location.hash==='#embed-weather'?'weather':'overview';
 if(EMBED)document.body.classList.add('embed');
 function setTheme(name){document.documentElement.dataset.theme=name;try{localStorage.setItem('theme',name);}catch(e){}}
 function setTab(){
-  const name=!EMBED&&TABS.includes(location.hash.slice(1))?location.hash.slice(1):'overview';
+  const name=EMBED?EMBED_TAB:TABS.includes(location.hash.slice(1))?location.hash.slice(1):'overview';
   TABS.forEach(t=>{document.getElementById(t).hidden=t!==name;});
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
   tab=name;pollHist24();renderAll();
@@ -200,7 +215,6 @@ function smaxOf(s){
   const c=s.current,bins=((c&&c.latest&&c.latest.bins)||[]).map(b=>b.speed_kts),hr=((c&&c.history)||[]).flatMap(r=>[r[1],r[3],r[5]]);
   const p=Math.max(0,...bins.concat(hr).filter(fin));return p<=2?2:Math.ceil(p);
 }
-function weatherInst(w,fr,h){return iv(baroDial(w.pressure,fr),h)+iv(vscale(w.temperature,0,50,10,'#E5601F','#E21836',true),h)+iv(vscale(w.humidity,0,100,20,'#009DD9','#0066B2',false),h);}
 function motionInst(s,lat,h){
   const fr=fresh(s,'motion'),v=k=>lat?lat[k]:null;
   return iv(motionDial('Pitch Clinometer',v('pitch'),!fr,stCol(stat(s,'PitchLimit'),'#E21836')),h)+iv(motionDial('Roll Clinometer',v('roll'),!fr,stCol(stat(s,'RollLimit'),'#3B3D40')),h)+iv(motionTank(v('heave'),!fr),h);
@@ -216,10 +230,6 @@ function renderLimits(s){
     `<span class="chip badge s-${esc(l.overall)}">LIMITS ${esc(l.overall.toUpperCase())}</span>`+
     l.items.map(i=>`<span class="chip s-${esc(i.status)}">${esc(i.label)} ${i.value==null?'—':fmt(i.value,i.unit==='kts'?0:1)}/${esc(i.limit)} ${esc(i.unit)}</span>`).join('');
 }
-function windRow(name,sub,spd,gust,dir){
-  return `<div class="row">${arrow(fin(dir)?dir+180:null)}<div><div class="sub">${name} · ${sub}</div>`+
-    `<div class="big">${val(spd,1,'kts')}</div><div class="sub">Gust ${val(gust,1,'kts')} · ${fmt(dir,0)}°<span class="tag">REL</span> from</div></div></div>`;
-}
 function tendText(t){
   return t.state==='building'||!t.state?'building…':t.rapid_fall?'↓↓ rapid fall':{rising:'↑ rising',falling:'↓ falling',steady:'→ steady'}[t.state];
 }
@@ -232,7 +242,7 @@ const utc=iso=>iso&&isFinite(Date.parse(iso))?new Date(iso).toISOString().slice(
 function anem(i,s,w,fm){
   const dir=w['wind_direction_'+i],spd=w['wind_speed_'+i],gu=w['wind_gust_'+i];
   card('ov-a'+i,`ANEMOMETER ${i}<span class="sub">${i===1?'Starboard':'Port'}</span>`,s,'met',
-    fig(compass(dir,fm),1.5)+ctr('Wind Direction<span class="tag">REL</span>&nbsp;<small>from</small>','#0066B2',val(dir,0,'\u00b0'))+
+    fig(windCompass(dir,fm),1.5)+ctr('Wind Direction<span class="tag">REL</span>&nbsp;<small>from</small>','#0066B2',val(dir,0,'\u00b0'))+
     fig(halfDial(spd,gu,fm))+`<div class="duo">${ctr('Wind Speed','#0066B2',val(spd,1,'kts'),sc(s,'WindSpeedLimit'))}${ctr('Wind Gust','var(--red)',val(gu,1,'kts'),sc(s,'WindGustLimit'))}</div>`,'pn');
 }
 // pairs [label,text]; cols 2 fills column-major like the desktop table
@@ -248,6 +258,16 @@ function minuteMet(rows){
   const dir=i=>{const v=r.map(x=>x[i]).filter(fin);if(!v.length)return null;const R=Math.PI/180;
     return (Math.atan2(v.reduce((a,b)=>a+Math.sin(b*R),0),v.reduce((a,b)=>a+Math.cos(b*R),0))/R+360)%360;};
   return {t:last==null?null:utc(new Date(last*1000).toISOString()),s1:avg(1),s2:avg(2),g1:mx(3),g2:mx(4),d1:dir(5),d2:dir(6),p:avg(7),T:avg(8),h:avg(9)};
+}
+// compass with a clear FROM pointer: arrowhead + ring marker at the FROM bearing, short grey tail (Classic compass() unchanged)
+function windCompass(dir,fresh){
+  const hub='<circle cx="150" cy="150" r="7" fill="#6B6D6F"/></svg>',s=compass(NaN,fresh);
+  if(!fin(dir))return s;
+  const c=150,col=fresh?'#769231':'#FAAB18',P=(r,d)=>pt(c,c,r,d),side=(p,w)=>[pt(p[0],p[1],w,dir+90),pt(p[0],p[1],w,dir-90)];
+  const tip=P(105,dir),neck=P(73,dir),[h1,h2]=side(neck,14),mb=P(148,dir),[m1,m2]=side(mb,9);
+  const ptr=line(P(22,dir+180),[c,c],'#8C8F93',5)+line([c,c],neck,col,5)+
+    `<polygon class="from-head" points="${[tip,h1,h2].map(p2).join(' ')}" fill="${col}"/><polygon class="from-mark" points="${[P(133,dir),m1,m2].map(p2).join(' ')}" fill="${col}"/>`;
+  return s.slice(0,-hub.length)+ptr+hub;
 }
 // 180 deg wind dial 0-60 kts; bands: 25-30 yellow, 30-40 orange, 40-60 red, rest neutral
 function halfDial(speed,gust,fresh,max=60){
@@ -345,10 +365,10 @@ function chart2(rows,series,o){
   if(hi-lo<1e-6){lo-=0.5;hi+=0.5;}
   const pad=(hi-lo)*0.08;if(!fin(o.min))lo-=pad;if(!fin(o.max))hi+=pad;
   const t1=pts.length?pts[pts.length-1][0]:0,win=o.win||(pts.length?Math.max(t1-pts[0][0],60):60),t0=t1-win;
-  const X=t=>L+(t-t0)/win*(W-L-R),Y=v=>T+(1-(v-lo)/(hi-lo))*(H-T-B),dec=hi-lo<5?2:hi-lo<50?1:0;
+  const X=t=>L+(t-t0)/win*(W-L-R),Y=v=>T+(1-(v-lo)/(hi-lo))*(H-T-B),dec=fin(o.dec)?o.dec:hi-lo<5?2:hi-lo<50?1:0;
   let g=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`;
   bands.forEach(b=>{const a=Y(Math.min(b[1],hi)),c=Y(Math.max(b[0],lo));if(c>a)g+=`<rect x="${L}" y="${a.toFixed(1)}" width="${W-L-R}" height="${(c-a).toFixed(1)}" fill="${b[2]}" opacity=".15"/>`;});
-  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)"/><text x="${L-6}" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="12" fill="var(--muted)">${v.toFixed(dec)}</text>`;}
+  const nt=o.ticks||4;for(let k=0;k<=nt;k++){const v=lo+(hi-lo)*k/nt,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)"/><text x="${L-6}" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="12" fill="var(--muted)">${v.toFixed(dec)}</text>`;}
   for(let k=0;k<=4;k++){const t=t0+win*k/4;g+=`<text x="${X(t).toFixed(1)}" y="${H-5}" text-anchor="${k?k<4?'middle':'end':'start'}" font-size="12" fill="var(--muted)">${vals.length?o.now&&k===4?'now':new Date(t*1000).toISOString().slice(11,win<900?19:16):''}</text>`;}
   lims.forEach(l=>{g+=`<line x1="${L}" x2="${W-R}" y1="${Y(l.v).toFixed(1)}" y2="${Y(l.v).toFixed(1)}" stroke="${l.color}" stroke-dasharray="6 4" stroke-width="1.5"/>`;});
   series.forEach(x=>{
@@ -365,10 +385,10 @@ function rose(dirs,color){
   const d=dirs.filter(fin),c=new Array(16).fill(0);
   d.forEach(v=>{c[Math.floor((((v%360)+360)%360+11.25)/22.5)%16]++;});
   const mx=Math.max(...c,1),P=(r,a)=>`${(r*Math.sin(a*Math.PI/180)).toFixed(1)} ${(-r*Math.cos(a*Math.PI/180)).toFixed(1)}`;
-  let g='<svg viewBox="-110 -110 220 220" preserveAspectRatio="xMidYMid meet"><circle r="80" fill="none" stroke="var(--line)"/><circle r="40" fill="none" stroke="var(--line)"/>';
+  let g='<svg viewBox="-110 -110 220 220" preserveAspectRatio="xMidYMid meet"><circle r="80" fill="none" stroke="var(--line)"/><circle r="40" fill="none" stroke="var(--line)"/><path class="rose-cross" d="M0 -80V80M-80 0H80" stroke="var(--line)"/>';
   c.forEach((n,i)=>{if(!n)return;const r=80*n/mx,a=i*22.5;g+=`<path d="M0 0L${P(r,a-11.25)}L${P(r,a+11.25)}Z" fill="${color}" opacity=".8"/>`;});
   [['N',0],['E',90],['S',180],['W',270]].forEach(([t,a])=>{g+=`<text x="${P(96,a).split(' ')[0]}" y="${+P(96,a).split(' ')[1]+4}" text-anchor="middle" font-size="12" fill="var(--muted)">${t}</text>`;});
-  return g+(d.length?`<text y="4" text-anchor="middle" font-size="11" fill="var(--muted)">n=${d.length}</text>`:'<text y="4" text-anchor="middle" font-size="14" fill="var(--muted)">No history yet</text>')+'</svg>';
+  return g+(d.length?'':'<text y="4" text-anchor="middle" font-size="14" fill="var(--muted)">No history yet</text>')+'</svg>';
 }
 const tile=(id,span,title,s,src,body)=>card(id,title,s,src,body,'tile s'+span);
 const limLines=(s,keys)=>keys.map(k=>{const it=s.limits&&s.limits.items.find(i=>i.key===k);return it?{v:it.limit,color:'var(--red)'}:null;}).filter(Boolean);
@@ -376,32 +396,35 @@ function limChip(s,key,lbl){
   const it=s.limits&&s.limits.items.find(i=>i.key===key);
   return it?`<span class="chip s-${esc(it.status)}">${lbl} ${it.value==null?'—':fmt(it.value,1)}/${esc(it.limit)} ${esc(it.unit)}</span>`:'';
 }
+// suffix SVG ids so a tab's gradients do not resolve to the same id inside a hidden tab (Chrome draws nothing then)
+const uid=(svg,sfx)=>svg.replace(/id="([^"]+)"/g,`id="$1${sfx}"`).replace(/url\(#([^)]+)\)/g,`url(#$1${sfx})`);
+let wxSub=(()=>{try{return localStorage.getItem('wxSub')==='rain'?'rain':'hum';}catch(e){return 'hum';}})();
+function setWxSub(v){wxSub=v;try{localStorage.setItem('wxSub',v);}catch(e){}renderWeather();}
 function renderWeather(){
-  const s=state||{},w=s.weather||{},rows=(hist24&&hist24.weather)||[],win=(hist24&&hist24.window_s)||86400;
-  const dl=(a,b)=>fin(a)&&fin(b)?(a>=b?'+':'')+(a-b).toFixed(1):'—',ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`;
-  const fm=fresh(s,'met');
-  [1,2].forEach(i=>tile('w-i'+i,2,`ANEMOMETER ${i} · ${i===1?'STARBOARD':'PORT'}<span class="tag">REL</span>`,s,'met',
-    `<div class="inst">${iv(compass(w['wind_direction_'+i],fm),190)}${iv(speedDial(w['wind_speed_'+i],w['wind_gust_'+i],fm),190)}</div>`+
-    `<div class="row" style="justify-content:space-around"><span class="mid">${fmt(w['wind_direction_'+i],0)}° from</span><span class="mid" style="color:#0066B2">${val(w['wind_speed_'+i],1,'kts')}</span><span class="mid" style="color:var(--red)">Gust ${val(w['wind_gust_'+i],1,'kts')}</span></div>`));
-  tile('w-i3',2,'WEATHER STATION',s,'met',`<div class="inst">${weatherInst(w,fm,190)}</div>`+
-    `<div class="row" style="justify-content:space-around"><span class="mid">${val(w.pressure,1,'hPa')}</span><span class="mid">${val(w.temperature,1,'°C')}</span><span class="mid">${val(w.humidity,0,'%')}</span></div>`);
-  tile('w-wind',2,'WIND · ANEMOMETER COMPARISON',s,'met',
-    windRow('Anemometer 1','Starboard',w.wind_speed_1,w.wind_gust_1,w.wind_direction_1)+
-    windRow('Anemometer 2','Port',w.wind_speed_2,w.wind_gust_2,w.wind_direction_2)+
-    `<div class="sub">A1 − A2: speed ${dl(w.wind_speed_1,w.wind_speed_2)} kts · gust ${dl(w.wind_gust_1,w.wind_gust_2)} kts · dir ${dl(w.wind_direction_1,w.wind_direction_2)}°</div>`+
-    `<div class="chips">${limChip(s,'WindSpeedLimit','Wind max')}${limChip(s,'WindGustLimit','Gust max')}</div>`);
-  tile('w-rose1',2,'ANEMOMETER 1 ROSE · 24 h · FROM<span class="tag">REL</span>',s,'met',ch(rose(rows.map(r=>r[5]),'var(--accent)')));
-  tile('w-rose2',2,'ANEMOMETER 2 ROSE · 24 h · FROM<span class="tag">REL</span>',s,'met',ch(rose(rows.map(r=>r[6]),'var(--s2)')));
-  tile('w-trend-wind',3,'WIND SPEED / GUST (kts) · 24 h · solid A1, dashed A2',s,'met',ch(chart2(rows,
-    [{i:1,color:'var(--accent)',name:'Speed 1'},{i:2,color:'var(--accent)',name:'Speed 2',dash:'6 3'},{i:3,color:'var(--s2)',name:'Gust 1'},{i:4,color:'var(--s2)',name:'Gust 2',dash:'6 3'}],
-    {win,min:0,lims:limLines(s,['WindSpeedLimit','WindGustLimit'])}),'tall'));
+  const s=state||{},w=s.weather||{},rows=(hist24&&hist24.weather)||[],win=(hist24&&hist24.window_s)||86400,fm=fresh(s,'met');
+  [1,2].forEach(i=>{
+    const dir=w['wind_direction_'+i],spd=w['wind_speed_'+i],gu=w['wind_gust_'+i],dirs=rows.map(r=>r[i+4]).filter(fin);
+    card('w-a'+i,`ANEMOMETER ${i}<span class="sub">${i===1?'Starboard':'Port'}</span>`,s,'met',
+      `<div class="row2"><div class="sc">${fig(windCompass(dir,fm))}${ctr('Wind Direction<span class="tag">REL</span>&nbsp;<small>from</small>','#0066B2',val(dir,0,'°'))}</div>`+
+      `<div class="sc">${fig(halfDial(spd,gu,fm))}<div class="duo">${ctr('Wind Speed','#0066B2',val(spd,1,'kts'),sc(s,'WindSpeedLimit'))}${ctr('Wind Gust','var(--red)',val(gu,1,'kts'),sc(s,'WindGustLimit'))}</div></div></div>`,'pn');
+    card('w-r'+i,`WIND ROSE ${i} · direction FROM · 24 h`,s,'met',
+      fig(rose(dirs,i===1?'var(--accent)':'var(--s2)'))+`<div class="rdesc">Longer petal = wind came <b>FROM</b> that direction more often · REL to heading · ${dirs.length} samples</div>`,'pn');
+  });
   const t=s.pressure_tendency||{state:'building'};
-  tile('w-trend-pressure',3,'PRESSURE (hPa) · 24 h',s,'met',
-    `<div class="row"><span class="mid">${val(w.pressure,1,'hPa')}</span><span class="mid ${t.rapid_fall?'s-amber':''}">${tendText(t)}</span><span class="sub">${fin(t.delta_hpa)?fmt(t.delta_hpa,1)+' hPa / 3 h':''}</span></div>`+
-    ch(chart2(rows,[{i:7,color:'var(--accent)',name:'Pressure'}],{win,h:170})));
-  tile('w-trend-temp',2,'TEMPERATURE (°C) · 24 h',s,'met',`<div class="row"><span class="mid">${val(w.temperature,1,'°C')}</span></div>`+ch(chart2(rows,[{i:8,color:'var(--s2)',name:'Temperature'}],{win,w:600,h:170})));
-  tile('w-trend-hum',2,'HUMIDITY (%) · 24 h',s,'met',`<div class="row"><span class="mid">${val(w.humidity,0,'%')}</span></div>`+ch(chart2(rows,[{i:9,color:'var(--accent)',name:'Humidity'}],{win,w:600,h:170,min:0,max:100})));
-  tile('w-rain',2,'RAINFALL',s,'met',`<div class="row"><span class="big">${val(w.rainfall,1,'')}</span></div><div class="sub">Cumulative, as reported by the sensor. No history is kept for rainfall.</div>`);
+  card('w-ws','BAROMETRIC PRESSURE · TEMPERATURE · HUMIDITY',s,'met',
+    `<div class="row2"><div class="sc" style="flex:1.5">${fig(baroDial(w.pressure,fm))}${ctr('Pressure','var(--text)',val(w.pressure,1,'hPa'))}</div>`+
+    `<div class="sc" style="flex:.7">${fig(uid(vscale(w.temperature,0,50,10,'#E5601F','#E21836',true),'-w'))}${ctr('Temperature','var(--red)',val(w.temperature,1,'°C'))}</div>`+
+    `<div class="sc" style="flex:.7">${fig(uid(vscale(w.humidity,0,100,20,'#009DD9','#0066B2',false),'-w'))}${ctr('Humidity','#0066B2',val(w.humidity,0,'%'))}</div></div>`,'pn');
+  const trend=(id,title,i,color,o)=>card(id,title,s,'met',fig(chart2(rows,[{i,color,name:title}],Object.assign({w:640,h:140,win,now:1,leg:false,ticks:4},o))),'pn');
+  trend('w-tp',`PRESSURE (hPa) · 24 h · <span class="${t.rapid_fall?'s-amber':''}">${tendText(t)}${fin(t.delta_hpa)?' '+fmt(t.delta_hpa,1)+' hPa / 3 h':''}</span>`,7,'var(--accent)',{dec:1});
+  trend('w-tt','TEMPERATURE (°C) · 24 h',8,'var(--red)',{dec:1});
+  // Humidity and Rainfall share one card; small pills switch the view (choice kept in localStorage)
+  const pill=(k,l)=>`<button type="button" class="pill${wxSub===k?' on':''}" onclick="setWxSub('${k}')">${l}</button>`,pills=pill('hum','Humidity')+pill('rain','Rainfall');
+  if(wxSub==='rain')trend('w-th',`RAINFALL · cumulative (mm) · 24 h · now ${vu(w.rainfall,1,'mm')}${pills}`,10,'#0066B2',{min:0,dec:1});
+  else trend('w-th',`HUMIDITY (%) · 24 h${pills}`,9,'#0066B2',{dec:0});
+  card('w-wind-trend','WIND SPEED / GUST (kts) · 24 h · solid = Anemometer 1, dashed = Anemometer 2',s,'met',fig(chart2(rows,
+    [{i:1,color:'#0066B2',name:'Speed 1'},{i:3,color:'var(--red)',name:'Gust 1'},{i:2,color:'#0066B2',name:'Speed 2',dash:'6 3'},{i:4,color:'var(--red)',name:'Gust 2',dash:'6 3'}],
+    {w:1240,h:150,min:0,win,now:1,dec:0,lims:limLines(s,['WindSpeedLimit','WindGustLimit'])})),'pn');
 }
 function renderWaves(){
   const s=state||{},wt=s.wave_tide,wave=wt&&wt.latest_wave,ch=(svg,c)=>`<div class="chart${c?' '+c:''}">${svg}</div>`,at=r=>Date.parse(r.received_at)/1000;
