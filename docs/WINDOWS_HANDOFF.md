@@ -1,5 +1,7 @@
 # Windows handoff checklist
 
+> RTDataLogger → AMOL integration brief for the Windows agent (stop rules, UI baseline, steps, SPEC §8 delta): `Windows_handover.md` at the repo root.
+
 Everything below needs the original Windows machine, the legacy DLL package or the real captures. Do the steps in order; stop and record results in `docs/RECONSTRUCTION_STATUS.md`.
 
 ## 0. Real TEST host (kept out of git)
