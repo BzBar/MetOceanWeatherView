@@ -38,6 +38,7 @@ button,a.link{background:none;border:1px solid var(--line);color:var(--text);bor
 nav{display:flex;gap:4px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--panel)}
 nav button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:5px 18px;color:var(--muted)}
 nav button.active{color:var(--text);font-weight:700;border-bottom-color:var(--red)}
+body.embed nav,body.embed header a.link{display:none}
 html,body{height:100%}
 body{display:flex;flex-direction:column;overflow:hidden}
 main{padding:20px;flex:1;min-height:0}
@@ -165,9 +166,11 @@ main.pg:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:12px;
 <script>
 /*WIDGETS*/
 const TABS=['overview','weather','waves','current','motion'];
+const EMBED=location.hash==='#embed';  // desktop app Overview tab (no query string: server routes exact paths)
+if(EMBED)document.body.classList.add('embed');
 function setTheme(name){document.documentElement.dataset.theme=name;try{localStorage.setItem('theme',name);}catch(e){}}
 function setTab(){
-  const name=TABS.includes(location.hash.slice(1))?location.hash.slice(1):'overview';
+  const name=!EMBED&&TABS.includes(location.hash.slice(1))?location.hash.slice(1):'overview';
   TABS.forEach(t=>{document.getElementById(t).hidden=t!==name;});
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
   tab=name;pollHist24();renderAll();

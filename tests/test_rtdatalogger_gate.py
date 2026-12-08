@@ -4,9 +4,10 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from config import AmolConfig
-from rtdatalogger_gate import METOCEANRT_CLIENT_ID, TEST_HOSTS, evaluate_gate
+from rtdatalogger_gate import NOT_CONFIGURED, METOCEANRT_CLIENT_ID, allowed_test_hosts, evaluate_gate
 
 TEST_URL = "https://api-test.example.invalid"
 AMOL = AmolConfig(test_mode=0, logging_mode=5, met_ocean_version="4.0.0.0", location_id=900,
@@ -15,6 +16,7 @@ AMOL = AmolConfig(test_mode=0, logging_mode=5, met_ocean_version="4.0.0.0", loca
 
 class GateTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ, {"METRTGEN2_RTDL_TEST_HOST": "api-test.example.invalid"}))
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.dll = self.tmp / "dll"
         self.dll.mkdir()
@@ -32,9 +34,45 @@ class GateTests(unittest.TestCase):
     def test_test_config_passes(self):
         result = self.gate()
         self.assertEqual((result.passed, result.reasons), (True, []))
-        self.assertEqual(TEST_HOSTS, frozenset({"api-test.example.invalid"}))
+        self.assertEqual(allowed_test_hosts(), frozenset({"api-test.example.invalid"}))
         self.assertTrue(self.gate(amol=replace(AMOL, web_svc_url=TEST_URL + ":443/")).passed)
-        self.assertTrue(self.gate(amol=replace(AMOL, web_svc_url="HTTPS://Meto-API-Test-CVX.azurewebsites.net")).passed)
+        self.assertTrue(self.gate(amol=replace(AMOL, web_svc_url="HTTPS://API-Test.Example.invalid")).passed)
+
+    def test_host_not_configured_blocks(self):
+        missing = self.tmp / "none.ini"
+        with mock.patch.dict(os.environ), mock.patch("rtdatalogger_gate.LOCAL_INI", missing):
+            os.environ.pop("METRTGEN2_RTDL_TEST_HOST")
+            self.assertEqual(allowed_test_hosts(), frozenset())
+            self.assertBlocked(self.gate(), NOT_CONFIGURED)
+
+    def test_host_read_from_local_ini_and_env_overrides(self):
+        ini = self.tmp / "local.ini"
+        ini.write_text("[RTDataLogger]\nAllowedTestHost = File-Host.example.invalid\n")
+        with mock.patch.dict(os.environ), mock.patch("rtdatalogger_gate.LOCAL_INI", ini):
+            os.environ.pop("METRTGEN2_RTDL_TEST_HOST")
+            self.assertEqual(allowed_test_hosts(), frozenset({"file-host.example.invalid"}))
+            os.environ["METRTGEN2_RTDL_TEST_HOST"] = "env-host.example.invalid"
+            self.assertEqual(allowed_test_hosts(), frozenset({"env-host.example.invalid"}))
+            self.assertBlocked(self.gate(), "is not the TEST host")  # AMOL url uses api-test host
+
+    def test_malformed_local_ini_blocks_without_raising(self):
+        ini = self.tmp / "local.ini"
+        for text in ("garbage without header\n", "[RTDataLogger]\nAllowedTestHost = a%b.invalid\n",
+                     "[RTDataLogger]\nAllowedTestHost = a\nAllowedTestHost = b\n"):
+            ini.write_text(text)
+            with self.subTest(text=text), mock.patch.dict(os.environ), mock.patch("rtdatalogger_gate.LOCAL_INI", ini):
+                os.environ.pop("METRTGEN2_RTDL_TEST_HOST")
+                self.assertBlocked(self.gate(), NOT_CONFIGURED)
+
+    def test_env_host_uppercase_normalised(self):
+        with mock.patch.dict(os.environ, {"METRTGEN2_RTDL_TEST_HOST": "API-Test.Example.INVALID"}):
+            self.assertEqual(allowed_test_hosts(), frozenset({"api-test.example.invalid"}))
+
+    def test_invalid_or_empty_host_blocks(self):
+        for value in ("", "  ", "https://x.invalid", "a.invalid/x", "a b.invalid", "a@b.invalid", "h:443", ".bad"):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {"METRTGEN2_RTDL_TEST_HOST": value}):
+                self.assertEqual(allowed_test_hosts(), frozenset())
+                self.assertBlocked(self.gate(), NOT_CONFIGURED)
 
     def test_opt_in_and_amol_required(self):
         self.assertBlocked(self.gate(opt_in=False), "Enabled")

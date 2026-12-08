@@ -1,15 +1,15 @@
 # Phase 3 – Modern dashboards and MetOcean Overview (design decisions)
 
-Agreed with the owner on 2026-12-06 (grilling rounds Q1–Q20, Q18 revised). Tickets T22–T29 implement this. Phase 1 behaviour (SPEC) stays intact under `/classic`.
+Agreed with the owner on 2026-12-06 (grilling rounds Q1–Q20, Q18 revised); built in T22–T34 (state on 2026-12-08 in §8, which is the handoff for the next agent). Phase 1 behaviour (SPEC) stays intact under `/classic`.
 
 ## 1. Scope
 | Area | Decision |
 |---|---|
-| Surface | New **Modern web UI** at `/`. Verified Phase 1 pages move unchanged to `/classic`. Desktop app unchanged except an "Open web dashboard" button. |
+| Surface | New **Modern web UI** at `/`. Verified Phase 1 pages move unchanged to `/classic`. Desktop app: "Open web dashboard" button, and (T34) a first, default **Overview** tab that embeds the web Overview (`/#embed`). |
 | Users | Offshore operations first ("can we work now, what's the trend?"), shore monitoring second. |
 | Screens | 1920×1080 first (Overview fits one screen, no scroll); good on laptop (≈1440×900); usable on tablet. |
 | Tech | Zero new runtime dependencies: stdlib HTTP + inline SVG/JS, offline. A small vendored chart library only if a specific chart is too costly to hand-build (owner to approve). |
-| Style | Dark control-room theme by default, light theme toggle (remembered in `localStorage`); brand colours as accents (navy `#0B2D71`, red `#E21836`, cyan `#009DD9`, amber `#FAAB18`, green `#769231`). |
+| Style | Light brand theme by default since T30 (owner), dark theme toggle (remembered in `localStorage`); brand colours as accents (navy `#0B2D71`, red `#E21836`, cyan `#009DD9`, amber `#FAAB18`, green `#769231`). |
 | Units / time | Units unchanged (kts, m, hPa, °C, °). UTC first, local time second, e.g. `18:52 UTC (01:52 local)`. |
 
 ## 2. URL / API surface (deliberate deviation from SPEC 6.B §3, documented)
@@ -62,4 +62,50 @@ Modern pages use each sensor's `FreshnessThresholdSeconds` (Met 5, Current 900, 
 * Persistence to disk: out of scope (later).
 
 ## 7. Testing and review
-Python unit tests (limits, history, config, API); node-run render tests for the Modern JS (same pattern as `tests/test_web_page.py`); permanent `config/metrtgen2_demo.ini` (all four sensors); one screenshot per ticket for owner review; `PROGRESS_LOG.md` updated and committed with every ticket; stop for owner OK after each ticket.
+Python unit tests (limits, history, config, API); node-run render tests for the Modern JS (same pattern as `tests/test_web_page.py`); permanent `config/metrtgen2_demo.ini` (all four sensors); one screenshot per ticket for owner review; stop for owner OK after each ticket. Tickets and the progress log are kept on the owner's machine only (not in git).
+
+## 8. Current state and data interface (handoff, 2026-12-08)
+
+### 8.1 What is built
+| Part | State |
+|---|---|
+| Overview (`/`, `src/web_modern.py` `renderOverview`) | Rebuilt from the owner's wall-overview reference: 2 anemometer columns (compass, REL direction, 0–60 kts half dial with 25/30/40 bands, speed/gust boxes), barometer + 24 h pressure trend + 3 h tendency, temperature/humidity tubes + 24 h hourly rain bars, Hs/Hmax 24 h chart with limit lines, tide 24 h chart, current speed-vs-depth profile + rose stepping through depths, four timestamped summary tables, limits strip, per-source health line. Fits 1920×1080 without scroll. Owner: "very huge improvement". |
+| Weather, Waves & Tide, Current, Motion tabs (`renderWeather` …) | First-draft layouts (T26–T29), **rejected by the owner**. To be rebuilt one tab at a time from the owner's desktop-tab reference screenshots (kept off git), one screenshot review per tab. |
+| Desktop Overview tab (`pyside_dashboard.OverviewPage`) | `QWebEngineView` on `<LocalWebDashboard.address>/#embed`; embed mode hides the web tab bar and Classic link and forces the Overview; zoom = `min(w/1920, h/1080)` clamped 0.5–1.0. `AA_ShareOpenGLContexts` is set in `main()`; WebEngine is imported lazily; tests inject a stub view. |
+| Demo | `config/metrtgen2_demo.ini`: all four sensors replay from `data/`, `[Demo] SeedHistoryHours = 24` seeds synthetic history (`src/demo_seed.py`) so every chart is full. Run: `METRTGEN2_CONFIG=config/metrtgen2_demo.ini .venv/bin/python src/run_dashboard.py`. |
+
+### 8.2 HTTP data interface (what the pages read)
+All JSON, exact paths, `Cache-Control: no-store`, no raw messages. Server: `src/web_dashboard.py` (`modern_payload`, `history_payload`, `_handler_type`); the Modern page polls `/api/modern` every 1 s and `/api/history/24h` every 10 s (Overview) / 30 s (Weather).
+
+`GET /api/modern` top-level keys:
+| Key | Content |
+|---|---|
+| `connection_status`, `data_age_seconds`, `last_update_time` | Met source status (Phase 1 fields) |
+| `weather` | `wind_speed_1/2`, `wind_direction_1/2` (relative to vessel), `wind_gust_1/2`, `temperature`, `humidity`, `pressure`, `rainfall` (cumulative counter), `observed_time` |
+| `wave_tide` | `status`, `error`, `age_seconds`, `last_update_time`, `latest_wave`, `latest_tide`, `wave_history`, `tide_history` (≤ 360 records each; parameter names in `parameter_definitions`) |
+| `current` | `status`, `error`, `age_seconds`, `last_update_time`, `latest` (`bins` = per-depth profile, `rose` = surface/mid/deep levels), `history` (≤ 30 rows) |
+| `motion` | `status`, `error`, `source_format`, `age_seconds`, `stale`, `freshness_threshold_seconds`, `latest` (pitch, roll, heave, sensor_settled), `logging_enabled`, `cap437`, `counts`, `statistics` (`window`, `last_minute`), `history` (60 s) |
+| `tide_sensor_depth`, `parameter_definitions` | From config / `wave_tide.py` |
+| `location_name` | `[AMOL] LocationName` |
+| `freshness_seconds`, `stale` | Per source `met`, `wave_tide`, `current`, `motion` |
+| `display` | `current_slice_seconds` (`[Operational_Display] CurrentSliceSeconds`, default 10) |
+| `pressure_tendency` | `state` (rising/falling/steady/building), `delta_hpa`, `rapid_fall` |
+| `limits` | `overall` + `items[]` (`key`, `label`, `unit`, `value`, `limit`, `status` green/amber/red/unknown); see §4 |
+
+`GET /api/history/3h|24h` → `{"window_s", "weather", "wave"}`:
+* `weather` rows (from `src/history.py` `WeatherHistory`, ≥ 10 s sampling, 24 h ring): `[t_epoch_s, ws1, ws2, wg1, wg2, wd1, wd2, pressure_hPa, temperature_C, humidity_pct, rainfall_cum]` – rainfall was appended last (11 columns), keep column order stable.
+* `wave` rows: `[t_epoch_s, Hs_m, Hmax_m, Tp_s]` from the wave history.
+
+### 8.3 Configuration added in Phase 3
+`[Operational_Limits]` (§4), `[Operational_Display] CurrentSliceSeconds`, `[Demo] SeedHistoryHours` (demo INI only; 0/absent = off). Parsed in `src/config.py` (`OperationalLimits`, `DemoConfig`, display settings); unknown keys are errors.
+
+### 8.4 Known gaps for the data-interface work
+* History is in memory only (lost on restart); current history is only 30 rows, so a 24 h current trend needs a new ring like `WeatherHistory`.
+* Rainfall hourly bars: a counter reset counts 0 for that step; a delta across a data gap goes to the first row after it.
+* Current model keeps old error text after good data returns.
+* Overview cosmetics open: pressure-trend and depth-profile axis text ≈ 10 px; last table title truncates at 1440×900.
+* Barometer "weather words" and pressure trend arrows from the legacy display are not in the API.
+
+### 8.5 Next steps (owner order)
+1. Owner feedback round on the Overview (component by component), one batched change, one screenshot.
+2. Rebuild Weather, then Waves & Tide, Current, Motion from the owner's references; reuse `_widgets_js()` instruments and the Overview building blocks (`chart2`, `rose`, depth profile, tables); rewrite the tab's node-render tests in `tests/test_web_modern.py` (`_tab` helper).

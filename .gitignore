@@ -7,3 +7,11 @@ RawData/
 RTDataLogger/
 RTDataLogger_LogFiles/
 *.egg-info/
+
+# Owner-only material, never in git (2026-12-08)
+dashboards_idea_ref/
+current_spec/
+tickets/
+PROGRESS_LOG.md
+# Local machine settings (real RTDataLogger TEST host)
+config/local.ini

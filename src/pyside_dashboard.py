@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QCoreApplication, QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QLabel, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QTableWidget,
@@ -1130,6 +1130,43 @@ class PlaceholderSensorPage(QWidget):
         pass
 
 
+def overview_url(address: str) -> str:
+    return f"{address}/#embed"
+
+
+def _web_view(url: str) -> QWidget:
+    from PySide6.QtWebEngineWidgets import QWebEngineView  # lazy: needs AA_ShareOpenGLContexts (set in main)
+
+    view = QWebEngineView()
+    view.setUrl(QUrl(url))
+    return view
+
+
+class OverviewPage(QWidget):
+    """Modern web Overview (web_modern, embed mode) shown inside the desktop window; zoomed to fit 1080p."""
+    DESIGN_SIZE = (1920, 1080)
+
+    def __init__(self, url: str, view_factory=_web_view):
+        super().__init__()
+        self.url = url
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.view = view_factory(url)
+        layout.addWidget(self.view)
+
+    @classmethod
+    def zoom_for(cls, width: int, height: int) -> float:
+        return max(0.5, min(1.0, width / cls.DESIGN_SIZE[0], height / cls.DESIGN_SIZE[1]))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self.view, "setZoomFactor"):
+            self.view.setZoomFactor(self.zoom_for(self.width(), self.height()))
+
+    def update_snapshot(self, snapshot) -> None:
+        pass  # the page polls /api/modern itself
+
+
 class SensorTabs(QWidget):
     def __init__(self, settings, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -1163,7 +1200,7 @@ class SensorTabs(QWidget):
 
 
 class OperatorMainWindow(QMainWindow):
-    def __init__(self, settings, runtime, web_dashboard):
+    def __init__(self, settings, runtime, web_dashboard, overview_view_factory=_web_view):
         super().__init__()
         self.settings = settings
         self.runtime = runtime
@@ -1179,6 +1216,9 @@ class OperatorMainWindow(QMainWindow):
         self.title.setAlignment(Qt.AlignCenter)
         self.status_bar = StatusBar(settings.sensor.freshness_threshold_seconds)
         self.sensor_tabs = SensorTabs(settings)
+        self.overview = OverviewPage(overview_url(web_dashboard.address), overview_view_factory)
+        self.sensor_tabs.tabs.insertTab(0, self.overview, "Overview")
+        self.sensor_tabs.tabs.setCurrentIndex(0)
         layout.addWidget(self.title)
         layout.addWidget(self.status_bar)
         open_web = QPushButton("Open web dashboard")
@@ -1235,6 +1275,7 @@ def main(config_path=None) -> None:
                                       settings.operational_limits,
                                       current_slice_seconds=settings.operational_display.current_slice_seconds)
     web_dashboard.start()
+    QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)  # required by the embedded Overview web view
     app = QApplication(sys.argv)
     window = OperatorMainWindow(settings, runtime, web_dashboard)
     window.show()

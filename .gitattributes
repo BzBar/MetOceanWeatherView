@@ -1,0 +1,5 @@
+# The real WebSvcURL host is replaced by api-test.example.invalid when committing and restored on checkout
+# by the local "maskurl" filter (configured in .git/config only; see docs/WINDOWS_HANDOFF.md §0).
+config/*.ini filter=maskurl
+congfit/*.txt filter=maskurl
+docs/*.md filter=maskurl

@@ -1,5 +1,6 @@
 """Config loader tests (SPEC 5, 9.2, 9.6-1)."""
 import tempfile
+from configparser import ConfigParser
 import textwrap
 import unittest
 from pathlib import Path
@@ -131,7 +132,10 @@ class ShippedIniTests(unittest.TestCase):
     def test_amol_and_no_rtdatalogger(self):
         a = self.s.amol
         self.assertEqual((a.test_mode, a.logging_mode, a.met_ocean_version, a.location_id), (0, 5, "4.0.0.0", 900))
-        self.assertEqual(a.web_svc_url, "https://api-test.example.invalid")
+        self.assertTrue(a.web_svc_url.startswith("https://"))
+        ini = ConfigParser()
+        ini.read(SHIPPED, encoding="utf-8")
+        self.assertEqual(a.web_svc_url, ini["AMOL"]["WebSvcURL"].strip())
         self.assertIsNone(self.s.rtdatalogger)
 
     def test_wind_sensor_defaults(self):

@@ -162,10 +162,24 @@ class ModernPage(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_embed_mode_forces_overview_and_hides_nav(self):
+        self.assertIn("body.embed nav,body.embed header a.link{display:none}", MODERN_HTML)
+        script = re.findall(r"<script>(.*?)</script>", MODERN_HTML, re.S)[0]
+        for hash_, embedded, shown in (("#embed", True, "overview"), ("#weather", False, "weather")):
+            with self.subTest(hash=hash_):
+                stub = _OVERVIEW_STUB.replace("const location={hash:''};", f"const location={{hash:'{hash_}'}};")
+                out = json.loads(_node_run(stub + script + """
+setTab();console.log(JSON.stringify({body:document.body.classList.added,
+  hidden:Object.fromEntries(TABS.map(t=>[t,els[t].hidden]))}));"""))
+                self.assertEqual(out["body"], ["embed"] if embedded else [])
+                self.assertEqual([t for t, h in out["hidden"].items() if not h], [shown])
+
+
 _OVERVIEW_STUB = """
 const els={};
 const document={getElementById:id=>(els[id]=els[id]||{innerHTML:'',textContent:'',className:'',style:{},dataset:{}}),
-  querySelectorAll:()=>[],documentElement:{dataset:{}}};
+  querySelectorAll:()=>[],documentElement:{dataset:{}},body:{classList:{added:[],add(c){this.added.push(c);}}}};
 const localStorage={getItem:()=>null,setItem:()=>{}};
 const location={hash:''};
 const window={addEventListener:()=>{}};
@@ -591,7 +605,7 @@ class DemoIni(unittest.TestCase):
 class DesktopButton(unittest.TestCase):
     def test_open_web_dashboard_button(self):
         web = mock.Mock(address="http://localhost:8501")
-        window = OperatorMainWindow(window_settings(), FakeRuntime([]), web)
+        window = OperatorMainWindow(window_settings(), FakeRuntime([]), web, lambda url: QPushButton("stub"))
         window._timer.stop()
         buttons = [b for b in window.findChildren(QPushButton) if b.text() == "Open web dashboard"]
         self.assertEqual(len(buttons), 1)

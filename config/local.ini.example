@@ -1,0 +1,5 @@
+; Copy to config/local.ini (git-ignored). Machine-local, never commit the real host.
+; AllowedTestHost: the only host the RTDataLogger gate accepts (TEST web service, hostname only).
+; Env var METRTGEN2_RTDL_TEST_HOST overrides this. Missing or invalid means the gate blocks.
+[RTDataLogger]
+AllowedTestHost = api-test.example.invalid

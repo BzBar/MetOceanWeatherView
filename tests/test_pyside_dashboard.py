@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from PySide6.QtWidgets import QApplication, QDockWidget
+from PySide6.QtWidgets import QApplication, QDockWidget, QWidget
 
 import pyside_dashboard
 import run_dashboard
@@ -126,6 +126,8 @@ class FakeWeb:
     def __init__(self, calls):
         self.calls = calls
 
+    address = "http://localhost:8501"
+
     def stop(self):
         self.calls.append("web")
 
@@ -137,7 +139,9 @@ def window_settings():
 class WindowTest(unittest.TestCase):
     def setUp(self):
         self.calls = []
-        self.window = OperatorMainWindow(window_settings(), FakeRuntime(self.calls), FakeWeb(self.calls))
+        self.urls = []
+        self.window = OperatorMainWindow(window_settings(), FakeRuntime(self.calls), FakeWeb(self.calls),
+                                         lambda url: self.urls.append(url) or QWidget())
 
     def test_construction(self):
         w = self.window
@@ -154,6 +158,21 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(w.diagnostics.text(), "Raw message: None\n\nTyped weather: None")
         self.assertEqual(w.status_bar.labels[0].text(), label(RED, "COM"))
         w._timer.stop()
+
+    def test_overview_is_first_and_default_tab(self):
+        tabs = self.window.sensor_tabs.tabs
+        self.assertEqual([tabs.tabText(i) for i in range(tabs.count())], ["Overview", "Meteorology"])
+        self.assertIs(tabs.currentWidget(), self.window.overview)
+        self.assertEqual(self.urls, ["http://localhost:8501/#embed"])
+        self.window.overview.update_snapshot(None)
+        self.window._timer.stop()
+
+    def test_overview_zoom_fits_1080p_design(self):
+        zoom = pyside_dashboard.OverviewPage.zoom_for
+        self.assertEqual(zoom(1920, 1080), 1.0)
+        self.assertEqual(zoom(3840, 2160), 1.0)
+        self.assertAlmostEqual(zoom(1480, 760), 760 / 1080)
+        self.assertEqual(zoom(400, 300), 0.5)
 
     def test_close_stops_web_before_runtime(self):
         self.window.close()
